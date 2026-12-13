@@ -1,9 +1,14 @@
 from datetime import date
+from decimal import Decimal
+import importlib
+from django.apps import apps as django_apps
 from django.test import TestCase
 from rest_framework.test import APIRequestFactory
 
 from store.models import Customers, Sales, ReceiptVoucher
 from store.views.customers_views import compute_customer_balance, get_customer_ledger
+
+migration_0040 = importlib.import_module('store.migrations.0040_move_rec13_advance_to_puja_s125fer')
 
 
 class CustomerLedgerIsolationTests(TestCase):
@@ -127,4 +132,83 @@ class CustomerLedgerIsolationTests(TestCase):
         self.assertEqual(compute_customer_balance(self.puja_no_ds, 'SHREE'), 500.0)
         self.assertEqual(compute_customer_balance(self.puja_3664, 'SHREE'), -6845.0)
         self.assertEqual(compute_customer_balance(self.puja_s125, 'SHREE'), 0.0)
+
+
+class MoveRec13MigrationTests(TestCase):
+    def test_move_rec13_updates_customer_and_sp_balances(self):
+        c66 = Customers.objects.create(
+            id=66,
+            cname='Puja',
+            mobile1='9631556881',
+            referance='3664',
+            advanced_sp=50,
+            firm_id='SHREE',
+        )
+        c92 = Customers.objects.create(
+            id=92,
+            cname='Puja',
+            mobile1='8409024969',
+            referance='s125fer',
+            advanced_sp=0,
+            firm_id='SHREE',
+        )
+        Sales.objects.create(
+            invoice=82,
+            asclepius_id='3664',
+            customer='Puja',
+            bill_date=date(2026, 12, 5),
+            payment_mode='Cash',
+            bill_grand_total=1939,
+            cash=1939,
+            tsp=13,
+            tsp_status='Earned',
+            firm_id='SHREE',
+        )
+        Sales.objects.create(
+            invoice=84,
+            asclepius_id='3664',
+            customer='Puja',
+            bill_date=date(2026, 12, 6),
+            payment_mode='Cash & UPI',
+            bill_grand_total=11852,
+            cash=8500,
+            upi=3352,
+            tsp=68,
+            tsp_status='Hold',
+            firm_id='SHREE',
+        )
+        Sales.objects.create(
+            invoice=107,
+            asclepius_id='s125fer',
+            customer='Puja',
+            bill_date=date(2026, 12, 13),
+            payment_mode='Adjust',
+            bill_grand_total=3155,
+            cash=0,
+            tsp=18,
+            tsp_status='Adjusted',
+            firm_id='SHREE',
+        )
+        ReceiptVoucher.objects.create(
+            r_id=13,
+            customer_id=66,
+            customer_name='Puja',
+            paid_in='Cash',
+            amount=10000,
+            paid_against='Advanced',
+            buy_sp=50,
+            firm_id='SHREE',
+        )
+
+        migration_0040.move_rec13_to_s125fer(django_apps, None)
+
+        c66.refresh_from_db()
+        c92.refresh_from_db()
+        rec13 = ReceiptVoucher.objects.get(r_id=13)
+
+        self.assertEqual(rec13.customer_id, 92)
+        self.assertEqual(c66.advanced_sp, Decimal('0.00'))
+        self.assertEqual(c92.advanced_sp, Decimal('32.00'))
+        self.assertEqual(compute_customer_balance(c66, 'SHREE'), 0.0)
+        self.assertEqual(compute_customer_balance(c92, 'SHREE'), -6845.0)
 
