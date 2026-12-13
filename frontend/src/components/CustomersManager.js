@@ -234,7 +234,11 @@ function CustomersManager() {
       if (result.success) {
         setLedgerData(result);
         if (result.customer_info?.current_dues !== undefined) {
-          setCustomersList(prev => prev.map(c => c.id === cust.id ? { ...c, current_dues: result.customer_info.current_dues } : c));
+          setCustomersList(prev => prev.map(c => c.id === cust.id ? {
+            ...c,
+            current_dues: result.customer_info.current_dues,
+            ...(result.customer_info.advanced_sp !== undefined ? { advanced_sp: result.customer_info.advanced_sp } : {})
+          } : c));
         }
       } else {
         alert("Ledger data nahi mil paya: " + (result.message || "Error"));
@@ -383,6 +387,10 @@ function CustomersManager() {
 
   // NET Balance: Total Bills - Total Paid (or Total Due - Total Receipts)
   const netBalance = grandTotalBill - grandTotalPaid;
+  const spBalance = parseFloat(
+    ledgerData?.customer_info?.advanced_sp ?? selectedLedgerCustomer?.advanced_sp ?? 0
+  ) || 0;
+  const formattedSpBalance = spBalance % 1 === 0 ? spBalance.toLocaleString('en-IN') : spBalance.toFixed(2);
 
   return (
     <div className="customer-page-container">
@@ -867,7 +875,8 @@ function CustomersManager() {
                         <tr className="ledger-totals-row">
                           <td colSpan="4" className="text-left net-balance-td">
                             <div className="net-balance-strip">
-                              <span className="net-label">NET Balance: </span>
+                              <div className="net-balance-row">
+                                <span className="net-label">NET Balance: </span>
                               {netBalance > 0 ? (
                                 <span className="net-val net-due-red">
                                   ₹{netBalance.toLocaleString('en-IN')} (Due)
@@ -875,14 +884,21 @@ function CustomersManager() {
                               ) : netBalance < 0 ? (
                                 <span className="net-val net-advanced-green">
                                   ₹{Math.abs(netBalance).toLocaleString('en-IN')} (Advanced)
-                                  {ledgerData?.customer_info?.advanced_sp > 0 && ` (Adv. SP: ${ledgerData.customer_info.advanced_sp})`}
+
                                 </span>
                               ) : (
                                 <span className="net-val net-advanced-green">
                                   ₹0 (All Clear)
-                                  {ledgerData?.customer_info?.advanced_sp > 0 && ` (Adv. SP: ${ledgerData.customer_info.advanced_sp})`}
+
                                 </span>
                               )}
+                              </div>
+                              <div className="sp-balance-row">
+                                <span className="net-label">SP Balance: </span>
+                                <span className={`net-val ${spBalance > 0 ? 'net-advanced-green' : 'sp-balance-zero'}`}>
+                                  {formattedSpBalance} SP
+                                </span>
+                              </div>
                             </div>
                           </td>
                           <td className="text-right">

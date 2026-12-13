@@ -203,6 +203,61 @@ def ensure_customer_from_order(request):
 
 
 # 🧮 Live Unified Balance Engine for Customer (Firm Scoped)
+def _get_customer_sales_and_receipts(customer, clean_firm):
+    """
+    Fetch Sales and ReceiptVoucher records belonging strictly to a single customer
+    so customers with the same name never share transactions or balances.
+    """
+    ref = str(customer.referance or '').strip()
+    if ref == '-':
+        ref = ''
+    cname = str(customer.cname or '').strip()
+
+    mobile_variants = []
+    for raw_m in (customer.mobile1, customer.mobile2):
+        digits = re.sub(r'\D', '', str(raw_m or ''))
+        if digits:
+            last10 = digits[-10:] if len(digits) >= 10 else digits
+            if last10 not in mobile_variants:
+                mobile_variants.append(last10)
+
+    no_ds_q = Q(asclepius_id__isnull=True) | Q(asclepius_id='') | Q(asclepius_id='-')
+    mobile_q = Q()
+    for mob in mobile_variants:
+        mobile_q |= Q(mobile=mob) | Q(mobile__endswith=mob)
+
+    sales_filter = None
+    if ref:
+        # Strict DS Code match; legacy bills missing asclepius_id require both name and mobile match
+        sales_filter = Q(asclepius_id__iexact=ref)
+        if cname and mobile_variants:
+            sales_filter |= (no_ds_q & Q(customer__iexact=cname) & mobile_q)
+    else:
+        # Non-DS customers must never pull bills belonging to a DS Code
+        if cname and mobile_variants:
+            sales_filter = no_ds_q & mobile_q & (
+                Q(customer__iexact=cname) | Q(customer__isnull=True) | Q(customer='')
+            )
+        elif mobile_variants:
+            sales_filter = no_ds_q & mobile_q
+        elif cname:
+            sales_filter = no_ds_q & (Q(mobile__isnull=True) | Q(mobile='')) & Q(customer__iexact=cname)
+
+    if sales_filter is not None:
+        sales_records = list(
+            Sales.objects.filter(sales_filter, firm_id__iexact=clean_firm).order_by('bill_date', 'invoice')
+        )
+    else:
+        sales_records = []
+
+    receipts = ReceiptVoucher.objects.filter(
+        customer_id=customer.id,
+        firm_id__iexact=clean_firm
+    ).order_by('on_date')
+
+    return sales_records, receipts
+
+
 def compute_customer_balance(customer, firm_id):
     """
     Computes real-time live balance for a customer from Sales invoices and ReceiptVouchers.
@@ -211,16 +266,8 @@ def compute_customer_balance(customer, firm_id):
     """
     try:
         clean_firm = 'DEMO' if 'DEMO' in str(firm_id).upper() else ('SHREE' if 'SHREE' in str(firm_id).upper() else str(firm_id).upper())
-        sales_filter = Q()
-        if customer.referance:
-            sales_filter |= Q(asclepius_id__iexact=str(customer.referance).strip())
-        if customer.cname:
-            sales_filter |= Q(customer__iexact=str(customer.cname).strip())
-        if not customer.referance and customer.mobile1:
-            clean_m1 = str(customer.mobile1).strip()
-            sales_filter |= Q(mobile=clean_m1) | Q(mobile__icontains=clean_m1[-10:] if len(clean_m1) >= 10 else clean_m1)
+        sales_records, receipts = _get_customer_sales_and_receipts(customer, clean_firm)
 
-        sales_records = list(Sales.objects.filter(sales_filter, firm_id__iexact=clean_firm).order_by('bill_date', 'invoice'))
         invoices_dict = {}
         for s in sales_records:
             inv_key = s.invoice if s.invoice else f"order_{s.sales_order_id or s.id}"
@@ -231,17 +278,8 @@ def compute_customer_balance(customer, firm_id):
                     'upi': float(s.upi or 0)
                 }
 
-        receipt_filter = Q(customer_id=customer.id)
-        if customer.cname:
-            receipt_filter |= Q(customer_name__iexact=customer.cname)
-        if not customer.referance and customer.mobile1:
-            receipt_filter |= Q(remarks__icontains=customer.mobile1)
-
-        receipts = ReceiptVoucher.objects.filter(receipt_filter, firm_id__iexact=clean_firm)
-        
-        # Agar koi sales ya receipt nahi hai to customer table ka maujooda credit return karein
         if not invoices_dict and not receipts.exists():
-            return float(customer.credit or 0)
+            return 0.0
 
         total_bills = sum(inv['grand_total'] for inv in invoices_dict.values())
         total_sales_paid = sum(inv['cash'] + inv['upi'] for inv in invoices_dict.values())
@@ -270,18 +308,7 @@ def get_customer_ledger(request, customer_id):
         if not customer:
             return Response({'success': False, 'message': 'Customer nahi mila!'}, status=status.HTTP_404_NOT_FOUND)
             
-        sales_filter = Q()
-        if customer.referance:
-            sales_filter |= Q(asclepius_id__iexact=str(customer.referance).strip())
-        if customer.cname:
-            sales_filter |= Q(customer__iexact=str(customer.cname).strip())
-        if not customer.referance and customer.mobile1:
-            clean_m1 = str(customer.mobile1).strip()
-            sales_filter |= Q(mobile=clean_m1) | Q(mobile__icontains=clean_m1[-10:] if len(clean_m1) >= 10 else clean_m1)
-
-        sales_records = []
-        if sales_filter:
-            sales_records = list(Sales.objects.filter(sales_filter, firm_id__iexact=clean_firm).order_by('bill_date', 'invoice'))
+        sales_records, receipts = _get_customer_sales_and_receipts(customer, clean_firm)
 
         invoices_dict = {}
         for s in sales_records:
@@ -306,14 +333,6 @@ def get_customer_ledger(request, customer_id):
                 'rate': s.rate,
                 'total': s.total
             })
-
-        receipt_filter = Q(customer_id=customer.id)
-        if customer.cname:
-            receipt_filter |= Q(customer_name__iexact=customer.cname)
-        if not customer.referance and customer.mobile1:
-            receipt_filter |= Q(remarks__icontains=customer.mobile1)
-
-        receipts = ReceiptVoucher.objects.filter(receipt_filter, firm_id__iexact=clean_firm).order_by('on_date')
 
         all_transactions = []
         for inv_key, inv_data in invoices_dict.items():

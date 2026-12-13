@@ -563,9 +563,22 @@
 
 .net-balance-strip {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
   font-size: 13.5px;
+}
+
+.net-balance-row,
+.sp-balance-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sp-balance-zero {
+  color: #333333;
+  font-weight: 700;
 }
 
 .net-label {
@@ -1240,6 +1253,11 @@
   .net-advanced-green {
     color: #008000 !important;
     font-weight: 800 !important;
+  }
+
+  .sp-balance-zero {
+    color: #000000 !important;
+    font-weight: 700 !important;
   }
 
   .sig-line {
