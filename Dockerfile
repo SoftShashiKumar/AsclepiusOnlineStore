@@ -60,4 +60,4 @@ RUN python manage.py collectstatic --noinput
 ENV PORT=8000
 EXPOSE ${PORT}
 
-CMD sh -c "python manage.py migrate && gunicorn backend.wsgi:application --bind 0.0.0.0:${PORT}"
+CMD sh -c "python manage.py migrate && gunicorn backend.wsgi:application --bind 0.0.0.0:${PORT} --workers 1 --threads 4 --timeout 120 --max-requests 300 --max-requests-jitter 30"
