@@ -10,6 +10,7 @@ from rest_framework.test import APIRequestFactory
 from store.models import Customers, Sales, ReceiptVoucher, BillwiseSPSettlement, FirmProfile
 from store.views.customers_views import compute_customer_balance, get_customer_ledger
 from store.views.sales_views_new import save_invoice_mysql
+from store.views.receipt_views import save_receipt_voucher
 
 migration_0040 = importlib.import_module('store.migrations.0040_move_rec13_advance_to_puja_s125fer')
 
@@ -451,4 +452,108 @@ class AdvanceAndPartialSPAdjustmentTests(TestCase):
         })
         self.assertEqual(res.status_code, 400)
         self.assertFalse(Sales.objects.filter(invoice=116, firm_id='SHREE').exists())
+
+
+class ReceiptVoucherAutoAdvanceTests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        FirmProfile.objects.create(firm_id='SHREE', subdomain='shree', firm_name='Shree Wellness Center')
+        self.customer = Customers.objects.create(
+            cname='Puja',
+            mobile1='8409024969',
+            referance='s125fer',
+            credit=1000,
+            advanced_sp=Decimal('0.00'),
+            firm_id='SHREE',
+        )
+        # Create ₹1,000 outstanding due via a Credit sale
+        Sales.objects.create(
+            invoice=120,
+            asclepius_id='s125fer',
+            customer='Puja',
+            mobile='8409024969',
+            bill_date=date(2026, 12, 15),
+            payment_mode='Credit',
+            bill_grand_total=1000,
+            cash=0,
+            upi=0,
+            credit=1000,
+            tsp=5,
+            tsp_status='Earned',
+            firm_id='SHREE',
+        )
+
+    def _post_receipt(self, payload):
+        req = self.factory.post(
+            '/api/receipts/save/?firm_id=SHREE',
+            data=payload,
+            format='json',
+            HTTP_X_FIRM_ID='SHREE',
+        )
+        with patch('store.views.receipt_views.render_weasyprint_pdf', return_value=b'%PDF-1.4\n'):
+            return save_receipt_voucher(req)
+
+    def test_15000_paid_with_1000_due_and_zero_buy_sp(self):
+        res = self._post_receipt({
+            'customer_id': self.customer.id,
+            'customer_name': 'Puja',
+            'mode': 'Cash',
+            'amount': 15000,
+            'buy_sp': 0,
+            'date': '2026-12-16',
+            'firm_id': 'SHREE',
+        })
+        self.assertEqual(res.status_code, 200)
+        self.customer.refresh_from_db()
+        # 1000 due settled, 14000 becomes Advance
+        self.assertEqual(compute_customer_balance(self.customer, 'SHREE'), -14000.0)
+        self.assertEqual(self.customer.credit, -14000)
+        self.assertEqual(self.customer.advanced_sp, Decimal('0.00'))
+
+        rec = ReceiptVoucher.objects.filter(customer_id=self.customer.id, firm_id='SHREE').last()
+        self.assertEqual(rec.paid_against, 'Advanced')
+        self.assertEqual(rec.buy_sp, Decimal('0.00'))
+        # Zero Buy SP must NOT create any row in BillwiseSPSettlement (adjust-sp)
+        self.assertFalse(BillwiseSPSettlement.objects.filter(inv_no=f'REC-{rec.r_id}').exists())
+
+    def test_15000_paid_with_1000_due_and_positive_buy_sp_adds_to_adjust_sp(self):
+        res = self._post_receipt({
+            'customer_id': self.customer.id,
+            'customer_name': 'Puja',
+            'mode': 'UPI',
+            'amount': 15000,
+            'buy_sp': 50,
+            'date': '2026-12-16',
+            'customerActions': [
+                {'forId': 's125fer', 'forName': 'Puja', 'types': ['Repurchase'], 'repurchaseSubType': 'SAO', 'useSP': 50}
+            ],
+            'firm_id': 'SHREE',
+        })
+        self.assertEqual(res.status_code, 200)
+        self.customer.refresh_from_db()
+        self.assertEqual(compute_customer_balance(self.customer, 'SHREE'), -14000.0)
+        self.assertEqual(self.customer.advanced_sp, Decimal('50.00'))
+
+        rec = ReceiptVoucher.objects.filter(customer_id=self.customer.id, firm_id='SHREE').last()
+        sp_row = BillwiseSPSettlement.objects.get(inv_no=f'REC-{rec.r_id}', firm_id='SHREE')
+        self.assertEqual(sp_row.used_sp, Decimal('50.00'))
+        self.assertEqual(sp_row.used_in, 'Repurchase SAO')
+        self.assertEqual(sp_row.status, 'Pending')
+
+    def test_partial_due_payment_without_advance_stays_old_bill(self):
+        res = self._post_receipt({
+            'customer_id': self.customer.id,
+            'customer_name': 'Puja',
+            'mode': 'Cash',
+            'amount': 600,
+            'buy_sp': 0,
+            'date': '2026-12-16',
+            'firm_id': 'SHREE',
+        })
+        self.assertEqual(res.status_code, 200)
+        self.customer.refresh_from_db()
+        self.assertEqual(compute_customer_balance(self.customer, 'SHREE'), 400.0)
+        rec = ReceiptVoucher.objects.filter(customer_id=self.customer.id, firm_id='SHREE').last()
+        self.assertEqual(rec.paid_against, 'Old Bill')
+        self.assertFalse(BillwiseSPSettlement.objects.filter(inv_no=f'REC-{rec.r_id}').exists())
 

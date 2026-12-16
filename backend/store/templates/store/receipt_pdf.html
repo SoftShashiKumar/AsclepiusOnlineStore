@@ -175,10 +175,12 @@
                     <td>1</td>
                     <td>{{ receipt.paid_in }}</td>
                     <td>
-                        {% if receipt.paid_against == 'Advanced' %}
-                            Advanced {% if receipt.buy_sp %}(SP: {{ receipt.buy_sp }}){% endif %}
+                        {% if paid_against_display %}
+                            {{ paid_against_display }}{% if receipt.buy_sp and receipt.buy_sp > 0 %} (SP: {{ receipt.buy_sp }}){% endif %}
+                        {% elif receipt.paid_against == 'Advanced' %}
+                            Advanced {% if receipt.buy_sp and receipt.buy_sp > 0 %}(SP: {{ receipt.buy_sp }}){% endif %}
                         {% else %}
-                            {{ receipt.for_bill_no|default:"Old Bill" }}
+                            {{ receipt.for_bill_no|default:"Old Bill" }}{% if receipt.buy_sp and receipt.buy_sp > 0 %} (SP: {{ receipt.buy_sp }}){% endif %}
                         {% endif %}
                     </td>
                     <td>{{ receipt.remarks|default:"-" }}</td>
@@ -188,7 +190,7 @@
             </tbody>
         </table>
 
-        {% if receipt.paid_against == 'Advanced' %}
+        {% if show_sp_table %}
         <!-- SP Adjustment Details Table (Matches Sales Bill PDF) -->
         <table class="main-table" style="margin-bottom: 15px;">
             <thead>

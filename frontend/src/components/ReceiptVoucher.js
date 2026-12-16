@@ -33,9 +33,8 @@ const ReceiptVoucher = () => {
   // Dropdown Open Tracker: null | 'ds' | 'name' | 'mobile' | 'address'
   const [activeDropdown, setActiveDropdown] = useState(null);
 
-  // Paid Against & Buy SP States
-  const [paidAgainst, setPaidAgainst] = useState('Old Bill'); // 'Old Bill' or 'Advanced'
-  const [buySp, setBuySp] = useState('');
+  // Buy SP & Bill Ref States (No Paid Against dropdown — auto-calculated from customer balance)
+  const [buySp, setBuySp] = useState('0');
   const [forBillNo, setForBillNo] = useState('');
 
   // --- SP CALCULATION & ACTION STATES (Same as Sales page, Calculation Mode: Advance only) ---
@@ -352,9 +351,17 @@ const ReceiptVoucher = () => {
            (c.ds_id || '').toLowerCase().includes(forName.trim().toLowerCase());
   });
 
-  const totalBuySP = paidAgainst === 'Advanced' ? (parseFloat(buySp) || 0) : 0;
+  const totalBuySP = Math.max(0, Math.round((parseFloat(buySp) || 0) * 100) / 100);
   const distributedSP = customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0);
-  const remainingSP = totalBuySP - distributedSP;
+  const remainingSP = Math.max(0, Math.round((totalBuySP - distributedSP) * 100) / 100);
+
+  // Live Due vs Advance breakdown
+  const numericAmount = Math.max(0, parseFloat(amount) || 0);
+  const currentDueNum = parseFloat(currentDues) || 0;
+  const oldDueSettled = currentDueNum > 0 ? Math.round(Math.min(currentDueNum, numericAmount) * 100) / 100 : 0;
+  const remainingDueAfterReceipt = currentDueNum > 0 ? Math.round(Math.max(0, currentDueNum - numericAmount) * 100) / 100 : 0;
+  const advanceAdded = Math.round(Math.max(0, numericAmount - oldDueSettled) * 100) / 100;
+  const totalAdvanceAfterReceipt = Math.round(((currentDueNum < 0 ? Math.abs(currentDueNum) : 0) + advanceAdded) * 100) / 100;
 
   const ACTION_TYPE_ORDER = ['Bill Approved', 'Activation', 'Repurchase'];
 
@@ -384,13 +391,20 @@ const ReceiptVoucher = () => {
   }, [spCalculationType]);
 
   useEffect(() => {
-    if (paidAgainst !== 'Advanced' || spCalculationType === 'Adjust') {
+    if (totalBuySP <= 0) {
+      setUseSP('');
+      if (customerActionsList.length > 0) {
+        setCustomerActionsList([]);
+      }
+      return;
+    }
+    if (spCalculationType === 'Adjust') {
       setUseSP('');
       return;
     }
-    const rem = totalBuySP - distributedSP;
+    const rem = Math.max(0, Math.round((totalBuySP - distributedSP) * 100) / 100);
     setUseSP(rem >= 0 ? rem.toString() : '0');
-  }, [totalBuySP, distributedSP, paidAgainst, spCalculationType]);
+  }, [totalBuySP, distributedSP, spCalculationType]);
 
   const resetSpCalculationStates = () => {
     setSpCalculationType('Advance');
@@ -418,13 +432,13 @@ const ReceiptVoucher = () => {
       return;
     }
 
-    const rem = totalBuySP - distributedSP;
+    const rem = Math.max(0, Math.round((totalBuySP - distributedSP) * 100) / 100);
     const val = parseFloat(useSP) || 0;
     if (val <= 0 && totalBuySP > 0) {
       alert("Use SP cannot be zero.");
       return;
     }
-    if (val > rem) {
+    if (val > rem + 0.001) {
       alert("Use SP cannot be greater than Remaining SP.");
       return;
     }
@@ -460,9 +474,8 @@ const ReceiptVoucher = () => {
     setCashAmount('');
     setUpiAmount('');
     setForBillNo('');
-    setBuySp('');
+    setBuySp('0');
     setRemarks('');
-    setPaidAgainst('Old Bill');
     setMode('Cash');
     resetSpCalculationStates();
   };
@@ -480,16 +493,9 @@ const ReceiptVoucher = () => {
       return;
     }
 
-    if (paidAgainst === 'Advanced') {
-      const spVal = parseFloat(buySp);
-      if (isNaN(spVal) || spVal <= 0) {
-        if (!window.confirm("Aapne 'Advanced' select kiya hai par Buy SP me koi value nahi dali hai. Kya aap bina SP ke aage badhna chahte hain?")) {
-          return;
-        }
-      } else if (remainingSP > 0) {
-        alert("Kripya poora Buy SP SP Calculation box me Add karein!");
-        return;
-      }
+    if (totalBuySP > 0 && remainingSP > 0.01) {
+      alert("Kripya poora Buy SP SP Calculation box me Add karein!");
+      return;
     }
 
     setLoading(true);
@@ -514,10 +520,10 @@ const ReceiptVoucher = () => {
       mode: mode,
       amount: parseFloat(amount),
       for_bill_no: forBillNo,
-      paid_against: paidAgainst,
-      buy_sp: paidAgainst === 'Advanced' ? (parseFloat(buySp) || 0) : 0,
-      spCalculationType: paidAgainst === 'Advanced' ? 'Advance' : 'Regular',
-      customerActions: paidAgainst === 'Advanced' ? customerActionsList : [],
+      paid_against: (advanceAdded > 0 || totalBuySP > 0) ? 'Advanced' : 'Old Bill',
+      buy_sp: totalBuySP,
+      spCalculationType: totalBuySP > 0 ? 'Advance' : 'Regular',
+      customerActions: totalBuySP > 0 ? customerActionsList : [],
       remarks: finalRemarks,
       firm_id: currentFirm
     };
@@ -834,55 +840,43 @@ const ReceiptVoucher = () => {
               />
             </div>
 
-            {/* Paid Against Dropdown (Outside customer box) */}
+            {/* For Bill No. (Optional) */}
             <div className="receipt-form-group">
-              <label style={{ color: '#ff7300', fontWeight: 'bold' }}>Paid Against</label>
-              <select
-                value={paidAgainst}
+              <label>For Bill No. (Optional)</label>
+              <input
+                type="text"
+                placeholder="Ex: INV-1024"
+                value={forBillNo}
+                onChange={(e) => setForBillNo(e.target.value)}
+              />
+            </div>
+
+            {/* Buy SP (Always visible, default 0 — >0 activates SP Calculation & adjust-sp) */}
+            <div className="receipt-form-group">
+              <label style={{ color: '#00f5d4', fontWeight: 'bold' }}>Buy SP (Default: 0)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="0"
+                value={buySp}
+                onFocus={(e) => {
+                  if (e.target.value === '0') setBuySp('');
+                }}
+                onBlur={(e) => {
+                  if (e.target.value === '') setBuySp('0');
+                }}
                 onChange={(e) => {
                   const val = e.target.value;
-                  setPaidAgainst(val);
-                  if (val !== 'Advanced') {
-                    setBuySp('');
-                    resetSpCalculationStates();
-                  } else if (selectedCustomerId && spCalculationType !== 'Adjust') {
+                  setBuySp(val);
+                  if (parseFloat(val) > 0 && selectedCustomerId && !forId && spCalculationType !== 'Adjust') {
                     setForId(dsCodeSearch || '');
                     setForName(nameSearch || selectedCustomerName || '');
                   }
                 }}
-                style={{ borderColor: '#ff7300' }}
-              >
-                <option value="Old Bill">Old Bill</option>
-                <option value="Advanced">Advanced</option>
-              </select>
+                style={{ borderColor: totalBuySP > 0 ? '#00f5d4' : '#495057' }}
+              />
             </div>
-
-            {/* Conditional Input: If Advanced -> Buy SP number box */}
-            {paidAgainst === 'Advanced' ? (
-              <div className="receipt-form-group">
-                <label style={{ color: '#00f5d4', fontWeight: 'bold' }}>Buy SP</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  placeholder="Enter SP (e.g. 10.00)"
-                  value={buySp}
-                  onChange={(e) => setBuySp(e.target.value)}
-                  style={{ borderColor: '#00f5d4' }}
-                />
-              </div>
-            ) : (
-              /* If Old Bill -> For Bill No */
-              <div className="receipt-form-group">
-                <label>For Bill No. (Optional)</label>
-                <input
-                  type="text"
-                  placeholder="Ex: TJ-1024"
-                  value={forBillNo}
-                  onChange={(e) => setForBillNo(e.target.value)}
-                />
-              </div>
-            )}
 
             {/* Payment Mode */}
             <div className="receipt-form-group">
@@ -976,10 +970,55 @@ const ReceiptVoucher = () => {
               />
             </div>
           </div>
+
+          {/* Live Auto Due-vs-Advance Adjustment Summary */}
+          {selectedCustomerId && numericAmount > 0 && (
+            <div
+              style={{
+                marginTop: '14px',
+                padding: '10px 14px',
+                borderRadius: '6px',
+                backgroundColor: 'rgba(0, 245, 212, 0.08)',
+                border: '1px solid #00f5d4',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '18px',
+                flexWrap: 'wrap',
+                fontSize: '13.5px',
+                fontWeight: 'bold'
+              }}
+            >
+              {oldDueSettled > 0 && (
+                <span style={{ color: '#ff9f43' }}>
+                  Old Due Adjusted: ₹{oldDueSettled.toLocaleString('en-IN')}
+                </span>
+              )}
+              {remainingDueAfterReceipt > 0 && (
+                <span style={{ color: '#ff5252' }}>
+                  Remaining Due: ₹{remainingDueAfterReceipt.toLocaleString('en-IN')}
+                </span>
+              )}
+              {advanceAdded > 0 && (
+                <span style={{ color: '#2ecc71' }}>
+                  Advance Added: ₹{advanceAdded.toLocaleString('en-IN')}
+                </span>
+              )}
+              {totalAdvanceAfterReceipt > 0 && (
+                <span style={{ color: '#00f5d4' }}>
+                  (Total Advance After Receipt: ₹{totalAdvanceAfterReceipt.toLocaleString('en-IN')})
+                </span>
+              )}
+              {oldDueSettled > 0 && remainingDueAfterReceipt === 0 && advanceAdded === 0 && (
+                <span style={{ color: '#2ecc71' }}>
+                  ✅ Old Due Fully Cleared (Balance: ₹0)
+                </span>
+              )}
+            </div>
+          )}
         </fieldset>
 
-        {/* 3. SP CALCULATION SECTION (Appears when Paid Against === 'Advanced', uniformed with Receipt Voucher CSS) */}
-        {paidAgainst === 'Advanced' && (
+        {/* 3. SP CALCULATION SECTION (Appears automatically when Buy SP > 0) */}
+        {totalBuySP > 0 && (
           <fieldset className="receipt-fieldset receipt-sp-fieldset">
             <legend className="receipt-legend">SP Calculation</legend>
 
@@ -1251,7 +1290,7 @@ const ReceiptVoucher = () => {
         <div className="receipt-actions-bar">
           <button
             type="submit"
-            disabled={loading || (paidAgainst === 'Advanced' && totalBuySP > 0 && remainingSP > 0)}
+            disabled={loading || (totalBuySP > 0 && remainingSP > 0.01)}
             className="btn-save-receipt"
           >
             {loading ? 'Saving Receipt...' : '🚀 Submit & Open PDF'}

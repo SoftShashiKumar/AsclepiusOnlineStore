@@ -12,6 +12,7 @@ from django.conf import settings
 from store.models import FirmProfile, Customers, ReceiptVoucher, BillwiseSPSettlement
 from store.middleware import get_current_firm_id, get_current_firm_profile
 from .number_to_words import convert_number_to_words
+from .customers_views import compute_customer_balance
 from .sales_views_new import format_action_used_in, safe_float
 from weasyprint import HTML
 
@@ -158,12 +159,26 @@ def save_receipt_voucher(request):
         if not c_id or amount_received <= 0:
             return Response({'success': False, 'message': 'Sahi Customer aur Amount zaroor bharein!'}, status=status.HTTP_400_BAD_REQUEST)
 
-        paid_against_val = data.get('paid_against', 'Old Bill') or 'Old Bill'
-        buy_sp_val = float(data.get('buy_sp', 0) or 0)
+        buy_sp_val = round(float(data.get('buy_sp', 0) or 0), 2)
 
         customer = Customers.objects.filter(id=c_id, firm_id__iexact=firm_id).first() or Customers.objects.filter(id=c_id).first()
         customer_name_val = data.get('customer_name') or (customer.cname if customer else '')
         customer_mobile_val = data.get('mobile') or data.get('customer_mobile') or (customer.mobile1 if customer else '') or ''
+
+        # Auto-calculate Old Due settled vs New Advance from customer's live balance
+        current_due = compute_customer_balance(customer, firm_id) if customer else 0.0
+        old_due_settled = round(min(max(0.0, current_due), amount_received), 2)
+        advance_added = round(max(0.0, amount_received - old_due_settled), 2)
+
+        # Keep paid_against compatible ('Advanced' when advance/SP exists, else 'Old Bill')
+        paid_against_val = 'Advanced' if (advance_added > 0 or buy_sp_val > 0) else 'Old Bill'
+
+        if old_due_settled > 0 and advance_added > 0:
+            paid_against_display = f"Old Due: ₹{int(round(old_due_settled))} + Advance: ₹{int(round(advance_added))}"
+        elif advance_added > 0:
+            paid_against_display = "Advanced"
+        else:
+            paid_against_display = (data.get('for_bill_no') or '').strip() or "Old Bill"
 
         receipt = ReceiptVoucher.objects.create(
             customer_id=int(c_id),
@@ -180,20 +195,20 @@ def save_receipt_voucher(request):
 
         try:
             if customer:
-                current_credit = float(customer.credit) if customer.credit else 0.0
-                customer.credit = current_credit - amount_received
+                due_bal = compute_customer_balance(customer, firm_id)
+                customer.credit = int(round(due_bal))
 
-                if paid_against_val == 'Advanced' and buy_sp_val > 0:
+                if buy_sp_val > 0:
                     current_adv_sp = float(customer.advanced_sp) if getattr(customer, 'advanced_sp', None) else 0.0
-                    customer.advanced_sp = current_adv_sp + buy_sp_val
+                    customer.advanced_sp = round(current_adv_sp + buy_sp_val, 2)
 
                 customer.save()
         except Exception:
             pass
 
-        # Save Advanced SP Calculation rows into BillwiseSPSettlement (Adjust-SP page)
+        # Save SP Calculation rows into BillwiseSPSettlement (Adjust-SP page) ONLY when Buy SP > 0
         cleaned_sp_adjustments = []
-        if paid_against_val == 'Advanced':
+        if buy_sp_val > 0:
             bill_date_val = parse_date(str(data.get('date') or '')) or timezone.now().date()
             inv_no_val = f"REC-{receipt.r_id}"
             customer_actions = data.get('customerActions', []) or []
@@ -231,6 +246,8 @@ def save_receipt_voucher(request):
             'date_str': date_str,
             'formatted_amount': formatted_amount_str,
             'amount_in_words': amount_in_words_str,
+            'paid_against_display': paid_against_display,
+            'show_sp_table': (buy_sp_val > 0 or bool(cleaned_sp_adjustments)),
             'sp_adjustments': cleaned_sp_adjustments,
             'logo_base64': get_logo_base64(firm_profile=firm_profile),
             'firm': firm_profile
@@ -394,7 +411,8 @@ def view_saved_receipt_pdf(request, r_id):
             formatted_amount_str = f"Rs. {int(receipt.amount)}/-"
             amount_in_words_str = convert_number_to_words(receipt.amount)
             cleaned_sp_adjustments = []
-            if getattr(receipt, 'paid_against', '') == 'Advanced':
+            buy_sp_num = float(getattr(receipt, 'buy_sp', 0) or 0)
+            if buy_sp_num > 0 or getattr(receipt, 'paid_against', '') == 'Advanced':
                 sp_rows = BillwiseSPSettlement.objects.filter(
                     inv_no=f"REC-{receipt.r_id}",
                     firm_id__iexact=rec_firm_id
@@ -412,6 +430,7 @@ def view_saved_receipt_pdf(request, r_id):
                 'date_str': date_str,
                 'formatted_amount': formatted_amount_str,
                 'amount_in_words': amount_in_words_str,
+                'show_sp_table': (buy_sp_num > 0 or bool(cleaned_sp_adjustments)),
                 'sp_adjustments': cleaned_sp_adjustments,
                 'logo_base64': get_logo_base64(firm_profile=firm_profile),
                 'firm': firm_profile
