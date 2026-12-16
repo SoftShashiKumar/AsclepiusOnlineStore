@@ -7,7 +7,7 @@ class Sales(models.Model):
     asclepius_id = models.CharField(max_length=50, blank=True, null=True)
     customer = models.CharField(max_length=60, blank=True, null=True)
     addresses = models.CharField(max_length=160, blank=True, null=True)
-    payment_mode = models.CharField(max_length=20, blank=True, null=True)
+    payment_mode = models.CharField(max_length=50, blank=True, null=True)
 
     bill_date = models.DateField(blank=True, null=True)
     item_id = models.CharField(max_length=40, blank=True, null=True) # Tag ID basically
@@ -40,6 +40,8 @@ class Sales(models.Model):
     cash = models.DecimalField(max_digits=12, decimal_places=2, db_column='Cash', default=0.0, blank=True, null=True)
     credit = models.DecimalField(max_digits=12, decimal_places=2, db_column='Credit', default=0.0, blank=True, null=True)
     upi = models.DecimalField(max_digits=12, decimal_places=2, db_column='UPI', default=0.0, blank=True, null=True)
+    advance_adjusted = models.DecimalField(max_digits=12, decimal_places=2, db_column='Advance_Adjusted', default=0.0, blank=True, null=True)
+    adjusted_sp = models.DecimalField(max_digits=12, decimal_places=2, db_column='Adjusted_SP', default=0.0, blank=True, null=True)
     tsp_status = models.CharField(max_length=50, db_column='TSP Status', blank=True, null=True, default='Earned')
 
 
@@ -352,7 +354,7 @@ class EstimatedSales(models.Model):
     invoice = models.IntegerField(blank=True, null=True)
     customer = models.CharField(max_length=60, blank=True, null=True)
     addresses = models.CharField(max_length=160, blank=True, null=True)
-    payment_mode = models.CharField(max_length=20, blank=True, null=True)
+    payment_mode = models.CharField(max_length=50, blank=True, null=True)
 
     bill_date = models.DateField(blank=True, null=True)
     item_id = models.CharField(max_length=8, blank=True, null=True)
@@ -382,6 +384,7 @@ class EstimatedSales(models.Model):
     cash = models.DecimalField(max_digits=12, decimal_places=2, db_column='Cash', default=0.0, blank=True, null=True)
     credit = models.DecimalField(max_digits=12, decimal_places=2, db_column='Credit', default=0.0, blank=True, null=True)
     upi = models.DecimalField(max_digits=12, decimal_places=2, db_column='UPI', default=0.0, blank=True, null=True)
+    advance_adjusted = models.DecimalField(max_digits=12, decimal_places=2, db_column='Advance_Adjusted', default=0.0, blank=True, null=True)
     tsp_status = models.CharField(max_length=50, db_column='TSP Status', blank=True, null=True, default='Earned')
 
 

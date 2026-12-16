@@ -233,7 +233,7 @@
                                 SP Adjustment Details
                             </th>
                         </tr>
-                        {% if not is_hold_sp and not is_adjusted_sp %}
+                        {% if not is_hold_sp and not is_adjusted_sp and sp_adjustments %}
                         <tr style="background-color: #fafafa;">
                             <th style="width: 12%; font-size: 9px; padding: 3px; border: 1px solid #000000;">Slno</th>
                             <th style="width: 24%; font-size: 9px; padding: 3px; border: 1px solid #000000;">For Id</th>
@@ -252,10 +252,32 @@
                             </tr>
                         {% elif is_adjusted_sp %}
                             <tr>
-                                <td colspan="5" style="font-size: 15px; font-weight: bold; padding: 14px; text-align: center; border: 1px solid #000000; letter-spacing: 2px;">
-                                    Adjusted
+                                <td colspan="5" style="font-size: 14px; font-weight: bold; padding: 12px; text-align: center; border: 1px solid #000000; letter-spacing: 1px;">
+                                    Adjusted ({{ adjusted_sp_amt|default:total_tsp|floatformat:"2" }} SP from Advance)
                                 </td>
                             </tr>
+                        {% elif is_partial_adjusted_sp %}
+                            <tr>
+                                <td colspan="5" style="font-size: 10px; font-weight: bold; padding: 4px 6px; text-align: center; background-color: #eef8f0; border: 1px solid #000000;">
+                                    Advance SP Adjusted: {{ adjusted_sp_amt|floatformat:"2" }} SP
+                                </td>
+                            </tr>
+                            {% for adj in sp_adjustments %}
+                            <tr>
+                                <td style="font-size: 9px; padding: 3px; text-align: center; border: 1px solid #000000;">{{ adj.slno|default:forloop.counter }}</td>
+                                <td style="font-size: 9px; padding: 3px; text-align: center; border: 1px solid #000000;">{{ adj.for_id|default:"-" }}</td>
+                                <td style="font-size: 9px; padding: 3px; text-align: left; border: 1px solid #000000;">{{ adj.name|default:"-" }}</td>
+                                <td style="font-size: 9px; padding: 3px; text-align: center; border: 1px solid #000000; font-weight: bold;">{{ adj.sp|default:"0" }}</td>
+                                <td style="font-size: 9px; padding: 3px; text-align: center; border: 1px solid #000000;">{{ adj.used_in|default:"-" }}</td>
+                            </tr>
+                            {% endfor %}
+                            {% if remaining_sp_hold > 0 %}
+                            <tr>
+                                <td colspan="5" style="font-size: 10px; font-weight: bold; padding: 5px; text-align: center; border: 1px solid #000000; background-color: #fff8e7;">
+                                    Remaining {{ remaining_sp_hold|floatformat:"2" }} SP : Hold
+                                </td>
+                            </tr>
+                            {% endif %}
                         {% elif sp_adjustments %}
                             {% for adj in sp_adjustments %}
                             <tr>
@@ -293,7 +315,17 @@
                             <strong>Amount :</strong> {{ amount_in_words }}
                         </td>
                     </tr>
-                    {% if payment_mode == "Cash & Credit" %}
+                    {% if advance_adjusted_amt > 0 %}
+                    <tr>
+                        <td colspan="2" style="border: 1px solid #000000; padding: 5px 8px; font-size: 10px;">
+                            <strong>Payment Breakdown:</strong>
+                            ₹{{ advance_adjusted_amt }} (Advance Adjusted)
+                            {% if cash_amt > 0 %} + ₹{{ cash_amt }} (Cash){% endif %}
+                            {% if upi_amt > 0 %} + ₹{{ upi_amt }} (UPI){% endif %}
+                            {% if credit_amt > 0 %} + ₹{{ credit_amt }} (Credit){% endif %}
+                        </td>
+                    </tr>
+                    {% elif payment_mode == "Cash & Credit" %}
                     <tr>
                         <td colspan="2" style="border: 1px solid #000000; padding: 5px 8px; font-size: 10px;">
                             <strong>Payment Breakdown:</strong> {{ cash_amt }} (Cash) + {{ credit_amt }} (Credit)

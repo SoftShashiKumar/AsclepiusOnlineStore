@@ -116,8 +116,15 @@ function SalesVoucher() {
   const [currentDues, setCurrentDues] = useState(0);
   const [itemAvailableQty, setItemAvailableQty] = useState(0);
 
+  // --- ADVANCE MONEY ADJUSTMENT STATES ---
+  const [useAdvanceMoney, setUseAdvanceMoney] = useState(false);
+  const [advanceAdjustedAmount, setAdvanceAdjustedAmount] = useState('');
+  const [adjustRemainingMode, setAdjustRemainingMode] = useState('Cash');
+
   // --- SP CALCULATION & ACTION STATES ---
   const [spCalculationType, setSpCalculationType] = useState('Regular'); // 'Regular', 'Hold', 'Adjust'
+  const [adjustedSPAmount, setAdjustedSPAmount] = useState('');
+  const [spRemainderMode, setSpRemainderMode] = useState('Regular'); // 'Regular', 'Hold'
   const [selectedActionTypes, setSelectedActionTypes] = useState([]);
   const [activationSubAction, setActivationSubAction] = useState('');
   const [repurchaseSubAction, setRepurchaseSubAction] = useState('');
@@ -153,15 +160,94 @@ function SalesVoucher() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const selectedCustomerObj = customersList.find(
+    c => c.id.toString() === (selectedCustomerId || '').toString()
+  );
+  const availableAdvanceMoney =
+    selectedCustomerId && currentDues < 0
+      ? Math.round(Math.abs(currentDues) * 100) / 100
+      : 0;
+  const availableAdvSP = selectedCustomerObj
+    ? Math.round((parseFloat(selectedCustomerObj.advanced_sp) || 0) * 100) / 100
+    : 0;
+
+  const maxAdvanceApplicable = Math.min(availableAdvanceMoney, overallBillTotal || 0);
+  const effectiveAdvanceAdjusted =
+    useAdvanceMoney && availableAdvanceMoney > 0
+      ? Math.min(
+          Math.max(0, parseFloat(advanceAdjustedAmount) || 0),
+          maxAdvanceApplicable
+        )
+      : 0;
+  const remainingPayable = Math.max(
+    0,
+    Math.round(((overallBillTotal || 0) - effectiveAdvanceAdjusted) * 100) / 100
+  );
+  const effectiveRemainingMode =
+    paymentMode === 'Adjust'
+      ? remainingPayable > 0
+        ? adjustRemainingMode
+        : 'Adjust'
+      : paymentMode;
+
+  const maxAdvSPApplicable = Math.min(availableAdvSP, overallSPTotal || 0);
+  const effectiveAdjustedSP =
+    spCalculationType === 'Adjust'
+      ? Math.round(
+          Math.min(Math.max(0, parseFloat(adjustedSPAmount) || 0), maxAdvSPApplicable) *
+            100
+        ) / 100
+      : 0;
+  const excessSP = Math.max(
+    0,
+    Math.round(((overallSPTotal || 0) - effectiveAdjustedSP) * 100) / 100
+  );
+
+  // SP that must be distributed in customerActionsList (Regular, or excess SP in Partial Adjust + Regular)
+  const targetSPForActions =
+    spCalculationType === 'Regular'
+      ? overallSPTotal
+      : spCalculationType === 'Adjust' && excessSP > 0 && spRemainderMode === 'Regular'
+      ? excessSP
+      : 0;
+  const isSpActionsDisabled = targetSPForActions <= 0;
+
   const handleSelectCustomer = (c) => {
     if (!c) return;
+    const duesVal = parseFloat(c.current_dues || 0);
+    const advMoney = duesVal < 0 ? Math.round(Math.abs(duesVal) * 100) / 100 : 0;
+    const advSpVal = Math.round((parseFloat(c.advanced_sp) || 0) * 100) / 100;
+
     setSelectedCustomerId(c.id);
     setAsclepiusId(c.ds_id || '');
     setCustomerName(c.name || '');
     setMobile(c.mobile || '');
     setAddress(c.address || '');
-    setCurrentDues(parseFloat(c.current_dues || 0));
-    if (spCalculationType !== 'Adjust') {
+    setCurrentDues(duesVal);
+
+    if (paymentMode === 'Adjust') {
+      if (advMoney > 0) {
+        setUseAdvanceMoney(true);
+        setAdvanceAdjustedAmount(Math.min(advMoney, overallBillTotal || 0).toString());
+      } else {
+        setUseAdvanceMoney(false);
+        setAdvanceAdjustedAmount('0');
+      }
+    } else {
+      setUseAdvanceMoney(false);
+      setAdvanceAdjustedAmount('');
+    }
+
+    if (advSpVal > 0 && (paymentMode === 'Adjust' || spCalculationType === 'Adjust')) {
+      setSpCalculationType('Adjust');
+      setAdjustedSPAmount(Math.min(advSpVal, overallSPTotal || 0).toString());
+      setForId(c.ds_id || '');
+      setForName(c.name || '');
+    } else {
+      if (spCalculationType === 'Adjust' && advSpVal <= 0) {
+        setSpCalculationType('Regular');
+      }
+      setAdjustedSPAmount('');
       setForId(c.ds_id || '');
       setForName(c.name || '');
     }
@@ -175,6 +261,10 @@ function SalesVoucher() {
     setMobile('');
     setAddress('');
     setCurrentDues(0);
+    setUseAdvanceMoney(false);
+    setAdvanceAdjustedAmount('');
+    setAdjustedSPAmount('');
+    setSpRemainderMode('Regular');
     setActiveCustDropdown(null);
   };
 
@@ -244,26 +334,40 @@ function SalesVoucher() {
 
   useEffect(() => {
       if (spCalculationType === 'Adjust') {
-          setSelectedActionTypes([]);
-          setActivationSubAction('');
-          setRepurchaseSubAction('');
-          setForId('');
-          setForName('');
-          setActionRemarks('');
-          setCustomerActionsList([]);
-          setUseSP('');
+          const maxSp = Math.min(availableAdvSP, overallSPTotal || 0);
+          setAdjustedSPAmount(maxSp > 0 ? maxSp.toString() : '0');
+          if (maxSp >= (overallSPTotal || 0)) {
+              setSelectedActionTypes([]);
+              setActivationSubAction('');
+              setRepurchaseSubAction('');
+              setActionRemarks('');
+              setCustomerActionsList([]);
+              setUseSP('');
+          }
+      } else {
+          setAdjustedSPAmount('');
+          setSpRemainderMode('Regular');
       }
-  }, [spCalculationType]);
+  }, [spCalculationType, availableAdvSP, overallSPTotal]);
 
   useEffect(() => {
-      if (spCalculationType === 'Adjust') {
+      if (useAdvanceMoney && availableAdvanceMoney > 0) {
+          const nextMax = Math.min(availableAdvanceMoney, overallBillTotal || 0);
+          setAdvanceAdjustedAmount(nextMax.toString());
+      } else if (!useAdvanceMoney) {
+          setAdvanceAdjustedAmount('');
+      }
+  }, [useAdvanceMoney, availableAdvanceMoney, overallBillTotal]);
+
+  useEffect(() => {
+      if (isSpActionsDisabled) {
           setUseSP('');
           return;
       }
       const distSP = customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0);
-      const rem = overallSPTotal - distSP;
+      const rem = Math.max(0, Math.round((targetSPForActions - distSP) * 100) / 100);
       setUseSP(rem >= 0 ? rem.toString() : '0');
-  }, [overallSPTotal, customerActionsList, spCalculationType]);
+  }, [targetSPForActions, customerActionsList, isSpActionsDisabled]);
 
   const handleAddCustomerAction = () => {
       if (selectedActionTypes.length === 0) {
@@ -280,13 +384,13 @@ function SalesVoucher() {
       }
 
       const distSP = customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0);
-      const rem = overallSPTotal - distSP;
+      const rem = Math.max(0, Math.round((targetSPForActions - distSP) * 100) / 100);
       const val = parseFloat(useSP) || 0;
-      if (val <= 0 && overallSPTotal > 0) {
+      if (val <= 0 && targetSPForActions > 0) {
           alert("Use SP cannot be zero.");
           return;
       }
-      if (val > rem) {
+      if (val > rem + 0.001) {
           alert("Use SP cannot be greater than Remaining SP.");
           return;
       }
@@ -775,60 +879,120 @@ function SalesVoucher() {
     const spTotal = itemsList.reduce((acc, curr) => acc + (curr.itemTotalSP || 0), 0);
     setOverallBillTotal(total);
     setOverallSPTotal(spTotal);
-    if (paymentMode === 'Cash & Credit') {
-        const cash = parseFloat(cashAmount) || 0;
-        setCreditAmount(total - cash);
-    } else if (paymentMode === 'Cash & UPI') {
-        const cash = parseFloat(cashAmount) || 0;
-        setUpiAmount(total - cash);
-    } else if (paymentMode === 'Cash & UPI & Credit') {
-        const cash = parseFloat(cashAmount) || 0;
-        const upi = parseFloat(upiAmount) || 0;
-        setCreditAmount(total - cash - upi);
-    } else if (paymentMode === 'Adjust') {
-        setCashAmount('');
-        setCreditAmount(0);
-        setUpiAmount(0);
+  }, [itemsList]);
+
+  // --- RECALCULATE REMAINING CASH / UPI / CREDIT SPLIT ---
+  useEffect(() => {
+    const targetPayable = remainingPayable;
+    if (effectiveRemainingMode === 'Cash & Credit') {
+      const cash = parseFloat(cashAmount) || 0;
+      setCreditAmount(Math.max(0, Math.round((targetPayable - cash) * 100) / 100));
+    } else if (effectiveRemainingMode === 'Cash & UPI') {
+      const cash = parseFloat(cashAmount) || 0;
+      setUpiAmount(Math.max(0, Math.round((targetPayable - cash) * 100) / 100));
+    } else if (effectiveRemainingMode === 'Cash & UPI & Credit') {
+      const cash = parseFloat(cashAmount) || 0;
+      const upi = parseFloat(upiAmount) || 0;
+      setCreditAmount(Math.max(0, Math.round((targetPayable - cash - upi) * 100) / 100));
+    } else if (effectiveRemainingMode === 'Adjust') {
+      setCashAmount('');
+      setCreditAmount(0);
+      setUpiAmount(0);
+    } else if (effectiveRemainingMode === 'Credit') {
+      setCreditAmount(targetPayable);
+      setCashAmount('');
+      setUpiAmount(0);
+    } else if (effectiveRemainingMode === 'Cash') {
+      setCreditAmount(0);
+      setUpiAmount(0);
+    } else if (effectiveRemainingMode === 'UPI') {
+      setCreditAmount(0);
+      setCashAmount('');
     }
-  }, [itemsList, paymentMode, cashAmount, upiAmount]);
+  }, [remainingPayable, effectiveRemainingMode, cashAmount, upiAmount]);
 
   const handlePaymentModeChange = (newMode) => {
     setPaymentMode(newMode);
     setCashAmount('');
     if (newMode === 'Adjust') {
+      if (availableAdvanceMoney > 0) {
+        setUseAdvanceMoney(true);
+        setAdvanceAdjustedAmount(Math.min(availableAdvanceMoney, overallBillTotal || 0).toString());
+      } else {
+        setUseAdvanceMoney(false);
+        setAdvanceAdjustedAmount('0');
+      }
+      setAdjustRemainingMode('Cash');
+      // Only switch SP calculation to Adjust if customer actually has Adv. SP
+      if (availableAdvSP > 0) {
         setSpCalculationType('Adjust');
-        setCashAmount('');
+      } else if (spCalculationType === 'Adjust') {
+        setSpCalculationType('Regular');
+      }
+      setCreditAmount(0);
+      setUpiAmount(0);
+    } else {
+      // Do not overwrite Adjust SP mode if customer still has Adv. SP and chose it intentionally
+      if (spCalculationType === 'Adjust' && availableAdvSP <= 0) {
+        setSpCalculationType('Regular');
+      }
+      const nextRemaining =
+        useAdvanceMoney && availableAdvanceMoney > 0
+          ? Math.max(0, (overallBillTotal || 0) - effectiveAdvanceAdjusted)
+          : (overallBillTotal || 0);
+      if (newMode === 'Cash & UPI & Credit') {
+        setUpiAmount('');
+        setCreditAmount(nextRemaining);
+      } else if (newMode === 'Cash & Credit') {
+        setCreditAmount(nextRemaining);
+        setUpiAmount(0);
+      } else if (newMode === 'Cash & UPI') {
+        setUpiAmount(nextRemaining);
+        setCreditAmount(0);
+      } else if (newMode === 'Credit') {
+        setCreditAmount(nextRemaining);
+        setUpiAmount(0);
+      } else {
         setCreditAmount(0);
         setUpiAmount(0);
-    } else {
-        setSpCalculationType('Regular');
-        if (newMode === 'Cash & UPI & Credit') {
-            setUpiAmount('');
-            setCreditAmount(overallBillTotal);
-        } else if (newMode === 'Cash & Credit') {
-            setCreditAmount(overallBillTotal);
-            setUpiAmount(0);
-        } else if (newMode === 'Cash & UPI') {
-            setUpiAmount(overallBillTotal);
-            setCreditAmount(0);
-        } else {
-            setCreditAmount(0);
-            setUpiAmount(0);
-        }
+      }
     }
 
     // In credit modes, customer ledger must be tracked, so switch out of manual customer textbox
     if (isCreditPaymentMode(newMode) && isManualCustomer) {
-        setIsManualCustomer(false);
-        setSelectedCustomerId('');
-        setAsclepiusId('');
-        setCustomerName('');
-        setMobile('');
-        setAddress('');
-        setEmail('');
-        setCurrentDues(0);
-        setForId('');
-        setForName('');
+      setIsManualCustomer(false);
+      setSelectedCustomerId('');
+      setAsclepiusId('');
+      setCustomerName('');
+      setMobile('');
+      setAddress('');
+      setEmail('');
+      setCurrentDues(0);
+      setUseAdvanceMoney(false);
+      setAdvanceAdjustedAmount('');
+      setForId('');
+      setForName('');
+    }
+  };
+
+  const handleAdjustRemainingModeChange = (remMode) => {
+    setAdjustRemainingMode(remMode);
+    setCashAmount('');
+    if (remMode === 'Cash & UPI & Credit') {
+      setUpiAmount('');
+      setCreditAmount(remainingPayable);
+    } else if (remMode === 'Cash & Credit') {
+      setCreditAmount(remainingPayable);
+      setUpiAmount(0);
+    } else if (remMode === 'Cash & UPI') {
+      setUpiAmount(remainingPayable);
+      setCreditAmount(0);
+    } else if (remMode === 'Credit') {
+      setCreditAmount(remainingPayable);
+      setUpiAmount(0);
+    } else {
+      setCreditAmount(0);
+      setUpiAmount(0);
     }
   };
 
@@ -836,13 +1000,13 @@ function SalesVoucher() {
       const val = e.target.value;
       setCashAmount(val);
       const cash = parseFloat(val) || 0;
-      if (paymentMode === 'Cash & Credit') {
-          setCreditAmount(overallBillTotal - cash);
-      } else if (paymentMode === 'Cash & UPI') {
-          setUpiAmount(overallBillTotal - cash);
-      } else if (paymentMode === 'Cash & UPI & Credit') {
+      if (effectiveRemainingMode === 'Cash & Credit') {
+          setCreditAmount(Math.max(0, Math.round((remainingPayable - cash) * 100) / 100));
+      } else if (effectiveRemainingMode === 'Cash & UPI') {
+          setUpiAmount(Math.max(0, Math.round((remainingPayable - cash) * 100) / 100));
+      } else if (effectiveRemainingMode === 'Cash & UPI & Credit') {
           const upi = parseFloat(upiAmount) || 0;
-          setCreditAmount(overallBillTotal - cash - upi);
+          setCreditAmount(Math.max(0, Math.round((remainingPayable - cash - upi) * 100) / 100));
       }
   };
 
@@ -850,9 +1014,9 @@ function SalesVoucher() {
       const val = e.target.value;
       setUpiAmount(val);
       const upi = parseFloat(val) || 0;
-      if (paymentMode === 'Cash & UPI & Credit') {
+      if (effectiveRemainingMode === 'Cash & UPI & Credit') {
           const cash = parseFloat(cashAmount) || 0;
-          setCreditAmount(overallBillTotal - cash - upi);
+          setCreditAmount(Math.max(0, Math.round((remainingPayable - cash - upi) * 100) / 100));
       }
   };
 
@@ -1180,6 +1344,9 @@ function SalesVoucher() {
 
     // 3. Reset Payment breakdown
     setPaymentMode('Cash');
+    setUseAdvanceMoney(false);
+    setAdvanceAdjustedAmount('');
+    setAdjustRemainingMode('Cash');
     setCashAmount('');
     setCreditAmount(0);
     setUpiAmount(0);
@@ -1198,6 +1365,8 @@ function SalesVoucher() {
 
     // 5. Reset SP Adjustment and Actions
     setSpCalculationType('Regular');
+    setAdjustedSPAmount('');
+    setSpRemainderMode('Regular');
     setSelectedActionTypes([]);
     setActivationSubAction('');
     setRepurchaseSubAction('');
@@ -1282,8 +1451,8 @@ function SalesVoucher() {
       }
     }
 
-    if (isCreditPaymentMode(paymentMode) && !currentCustomerIdToUse) {
-        alert("Selected payment mode (" + paymentMode + ") ke liye customer ka Customers table me hona zaroori hai! Kripya dropdown se select karein ya table me jor lein.");
+    if ((isCreditPaymentMode(paymentMode) || useAdvanceMoney) && !currentCustomerIdToUse) {
+        alert("Selected payment mode / Advance Adjustment ke liye customer ka Customers table me hona zaroori hai! Kripya dropdown se select karein ya table me jor lein.");
         return;
     }
 
@@ -1292,8 +1461,18 @@ function SalesVoucher() {
         return;
     }
 
-    if ((paymentMode === 'Cash & Credit' || paymentMode === 'Cash & UPI & Credit') && creditAmount < 0) {
-        alert("Paid amount (Cash + UPI) cannot be greater than Grand Total!");
+    if (useAdvanceMoney && effectiveAdvanceAdjusted > availableAdvanceMoney + 0.01) {
+        alert(`Advance Adjusted (₹${effectiveAdvanceAdjusted}) available advance (₹${availableAdvanceMoney}) se zyada nahi ho sakta!`);
+        return;
+    }
+
+    if (spCalculationType === 'Adjust' && effectiveAdjustedSP > availableAdvSP + 0.01) {
+        alert(`Adjusted SP (${effectiveAdjustedSP}) available Adv. SP (${availableAdvSP}) se zyada nahi ho sakta!`);
+        return;
+    }
+
+    if ((effectiveRemainingMode === 'Cash & Credit' || effectiveRemainingMode === 'Cash & UPI & Credit') && (parseFloat(cashAmount) || 0) + (parseFloat(upiAmount) || 0) > remainingPayable + 0.01) {
+        alert("Paid amount (Cash + UPI) cannot be greater than Remaining Payable!");
         return;
     }
 
@@ -1304,32 +1483,41 @@ function SalesVoucher() {
     let finalCash = 0;
     let finalUpi = 0;
     let finalCredit = 0;
-    let finalSettlement = overallBillTotal;
+    const finalAdvanceAdjusted = effectiveAdvanceAdjusted;
+    const remPay = remainingPayable;
 
-    if (paymentMode === 'Cash') {
-      finalCash = overallBillTotal;
-    } else if (paymentMode === 'UPI') {
-      finalUpi = overallBillTotal;
-    } else if (paymentMode === 'Credit') {
-      finalCredit = overallBillTotal;
-    } else if (paymentMode === 'Cash & Credit') {
-      finalCash = cashVal;
-      finalCredit = creditVal;
-      finalSettlement = cashVal;
-    } else if (paymentMode === 'Cash & UPI') {
-      finalCash = cashVal;
-      finalUpi = upiVal;
-      finalSettlement = overallBillTotal;
-    } else if (paymentMode === 'Cash & UPI & Credit') {
-      finalCash = cashVal;
-      finalUpi = upiVal;
-      finalCredit = creditVal;
-      finalSettlement = cashVal + upiVal;
-    } else if (paymentMode === 'Adjust') {
+    if (remPay <= 0 && finalAdvanceAdjusted > 0) {
       finalCash = 0;
       finalUpi = 0;
       finalCredit = 0;
-      finalSettlement = overallBillTotal;
+    } else if (effectiveRemainingMode === 'Cash') {
+      finalCash = remPay;
+    } else if (effectiveRemainingMode === 'UPI') {
+      finalUpi = remPay;
+    } else if (effectiveRemainingMode === 'Credit') {
+      finalCredit = remPay;
+    } else if (effectiveRemainingMode === 'Cash & Credit') {
+      finalCash = Math.min(cashVal, remPay);
+      finalCredit = Math.max(0, Math.round((remPay - finalCash) * 100) / 100);
+    } else if (effectiveRemainingMode === 'Cash & UPI') {
+      finalCash = Math.min(cashVal, remPay);
+      finalUpi = Math.max(0, Math.round((remPay - finalCash) * 100) / 100);
+    } else if (effectiveRemainingMode === 'Cash & UPI & Credit') {
+      finalCash = Math.min(cashVal, remPay);
+      finalUpi = Math.min(upiVal, Math.max(0, Math.round((remPay - finalCash) * 100) / 100));
+      finalCredit = Math.max(0, Math.round((remPay - finalCash - finalUpi) * 100) / 100);
+    } else if (effectiveRemainingMode === 'Adjust') {
+      finalCash = 0;
+      finalUpi = 0;
+      finalCredit = remPay;
+    }
+
+    const finalSettlement = Math.round((finalAdvanceAdjusted + finalCash + finalUpi) * 100) / 100;
+    let finalPaymentModeStr = paymentMode;
+    if (finalAdvanceAdjusted > 0) {
+      finalPaymentModeStr = remPay <= 0 ? 'Adjust' : `Adjust & ${effectiveRemainingMode}`;
+    } else if (paymentMode === 'Adjust' && remPay > 0) {
+      finalPaymentModeStr = effectiveRemainingMode;
     }
 
     // Gather customerActionsList into comma separated strings
@@ -1364,13 +1552,14 @@ function SalesVoucher() {
       mobile: mobile,
       address: address,
       email: email,
-      paymentMode: paymentMode,
+      paymentMode: finalPaymentModeStr,
       billType: 'Regular',
       salesOrderId: salesOrderId,
       items: itemsList,
       overallBillTotal: overallBillTotal,
       overallSPTotal: overallSPTotal,
       billSettlementAmt: finalSettlement,
+      advanceAdjustedAmount: finalAdvanceAdjusted,
       creditAmount: finalCredit,
       cashAmount: finalCash,
       upiAmount: finalUpi,
@@ -1385,7 +1574,9 @@ function SalesVoucher() {
       actionUseSPs: useSpArr.join(','),
       actionRemarks: remarksArr.join(','),
       customerActions: customerActionsList,
-      spCalculationType: spCalculationType
+      spCalculationType: spCalculationType,
+      adjustedSPAmount: spCalculationType === 'Adjust' ? effectiveAdjustedSP : 0,
+      spRemainderMode: spRemainderMode
     };
 
     try {
@@ -1836,9 +2027,80 @@ function SalesVoucher() {
                 ₹{Math.abs(currentDues).toLocaleString('en-IN')} {currentDues > 0 ? '(Due)' : (currentDues < 0 ? '(Advance)' : '(Clear)')}
               </span>
             </span>
-            {customersList.find(c => c.id.toString() === selectedCustomerId.toString())?.advanced_sp > 0 && (
+            {availableAdvSP > 0 && (
               <span style={{ color: '#2ecc71', fontWeight: 'bold' }}>
-                (Adv. SP: {customersList.find(c => c.id.toString() === selectedCustomerId.toString())?.advanced_sp})
+                (Adv. SP: {availableAdvSP})
+              </span>
+            )}
+            {availableAdvanceMoney > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', backgroundColor: '#1f2b22', border: '1px solid #2ecc71', borderRadius: '6px', padding: '4px 10px', flexWrap: 'wrap' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: '#2ecc71', fontWeight: 'bold', margin: 0 }}>
+                  <input
+                    type="checkbox"
+                    checked={useAdvanceMoney}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setUseAdvanceMoney(checked);
+                      if (checked) {
+                        setAdvanceAdjustedAmount(Math.min(availableAdvanceMoney, overallBillTotal || 0).toString());
+                      } else {
+                        setAdvanceAdjustedAmount('');
+                      }
+                    }}
+                    style={{ accentColor: '#2ecc71', width: '15px', height: '15px' }}
+                  />
+                  Adjust from Advance (₹{availableAdvanceMoney.toLocaleString('en-IN')})
+                </label>
+                {useAdvanceMoney && (
+                  <>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                      <span style={{ fontSize: '11.5px', color: '#ccc' }}>Use ₹:</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max={maxAdvanceApplicable}
+                        value={advanceAdjustedAmount}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === '') {
+                            setAdvanceAdjustedAmount('');
+                            return;
+                          }
+                          const num = Math.max(0, Math.min(parseFloat(raw) || 0, maxAdvanceApplicable));
+                          setAdvanceAdjustedAmount(num.toString());
+                        }}
+                        className="uniform-input"
+                        style={{ width: '95px', height: '26px', fontSize: '12px', padding: '2px 6px' }}
+                      />
+                    </div>
+                    <span style={{ fontSize: '12px', color: remainingPayable > 0 ? '#f39c12' : '#2ecc71', fontWeight: 'bold' }}>
+                      Remaining Payable: ₹{remainingPayable.toLocaleString('en-IN')}
+                    </span>
+                    {paymentMode === 'Adjust' && remainingPayable > 0 && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                        <span style={{ fontSize: '11.5px', color: '#bfa15f', fontWeight: 'bold' }}>Remaining Mode:</span>
+                        <select
+                          className="uniform-input"
+                          value={adjustRemainingMode}
+                          onChange={(e) => handleAdjustRemainingModeChange(e.target.value)}
+                          style={{ width: '140px', height: '26px', fontSize: '12px', padding: '2px 6px' }}
+                        >
+                          <option value="Cash">Cash</option>
+                          <option value="UPI">UPI</option>
+                          <option value="Credit">Credit</option>
+                          <option value="Cash & Credit">Cash & Credit</option>
+                          <option value="Cash & UPI">Cash & UPI</option>
+                          <option value="Cash & UPI & Credit">Cash & UPI & Credit</option>
+                        </select>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+            {paymentMode === 'Adjust' && availableAdvanceMoney <= 0 && (
+              <span style={{ color: '#f39c12', fontSize: '12px', fontWeight: 'bold' }}>
+                ⚠️ No Advance ₹ balance available (remaining bill will go to Credit unless mode changed)
               </span>
             )}
           </div>
@@ -1879,10 +2141,64 @@ function SalesVoucher() {
             <option value="Adjust">Adjust</option>
           </select>
 
-          {spCalculationType === 'Adjust' && selectedCustomerId && (
-            <span style={{ fontSize: '12px', color: '#2ecc71', fontWeight: 'bold', backgroundColor: '#1a1a1a', padding: '3px 10px', borderRadius: '4px', border: '1px solid #2ecc71' }}>
-              Available Adv. SP: {customersList.find(c => c.id.toString() === selectedCustomerId.toString())?.advanced_sp || 0}
+          {selectedCustomerId && (availableAdvSP > 0 || spCalculationType === 'Adjust') && (
+            <span style={{ fontSize: '12px', color: availableAdvSP > 0 ? '#2ecc71' : '#f39c12', fontWeight: 'bold', backgroundColor: '#1a1a1a', padding: '3px 10px', borderRadius: '4px', border: `1px solid ${availableAdvSP > 0 ? '#2ecc71' : '#f39c12'}` }}>
+              Available Adv. SP: {availableAdvSP}
             </span>
+          )}
+
+          {spCalculationType === 'Adjust' && selectedCustomerId && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', backgroundColor: '#1a1a1a', padding: '4px 10px', borderRadius: '4px', border: '1px solid #444' }}>
+              <span style={{ fontSize: '12px', color: '#ccc' }}>Use Adv. SP:</span>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                max={maxAdvSPApplicable}
+                value={adjustedSPAmount}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === '') {
+                    setAdjustedSPAmount('');
+                    return;
+                  }
+                  const num = Math.max(0, Math.min(parseFloat(raw) || 0, maxAdvSPApplicable));
+                  setAdjustedSPAmount(num.toString());
+                }}
+                className="uniform-input"
+                style={{ width: '75px', height: '26px', fontSize: '12px', padding: '2px 6px' }}
+              />
+              <span style={{ fontSize: '12px', color: excessSP > 0 ? '#f39c12' : '#2ecc71', fontWeight: 'bold' }}>
+                Remaining SP: {excessSP.toFixed(2)}
+              </span>
+              {excessSP > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginLeft: '4px' }}>
+                  <span style={{ fontSize: '11.5px', color: '#bfa15f', fontWeight: 'bold' }}>Settle Remaining as:</span>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontSize: '12px', color: '#fff', margin: 0 }}>
+                    <input
+                      type="radio"
+                      name="spRemainderMode"
+                      value="Regular"
+                      checked={spRemainderMode === 'Regular'}
+                      onChange={() => setSpRemainderMode('Regular')}
+                      style={{ accentColor: '#2ecc71' }}
+                    />
+                    Regular (Assign ID)
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontSize: '12px', color: '#f39c12', margin: 0 }}>
+                    <input
+                      type="radio"
+                      name="spRemainderMode"
+                      value="Hold"
+                      checked={spRemainderMode === 'Hold'}
+                      onChange={() => setSpRemainderMode('Hold')}
+                      style={{ accentColor: '#f39c12' }}
+                    />
+                    Hold
+                  </label>
+                </div>
+              )}
+            </div>
           )}
         </div>
 
@@ -1891,45 +2207,59 @@ function SalesVoucher() {
             <div style={{ padding: '15px', backgroundColor: '#1a1a1a', border: '1px dashed #f39c12', borderRadius: '4px', color: '#f39c12', fontSize: '13px', textAlign: 'center', marginTop: '10px' }}>
                 ⏸️ <strong>SP on Hold:</strong> All SP adjustment options are hidden. Make Bill is enabled, and bill TSP ({parseFloat(overallSPTotal || 0).toFixed(2)}) will be recorded as <strong>Hold</strong> in Billwise SP Settlement and Invoice.
             </div>
+        ) : spCalculationType === 'Adjust' && excessSP > 0 && spRemainderMode === 'Hold' ? (
+            <div style={{ padding: '14px', backgroundColor: '#1a1a1a', border: '1px dashed #f39c12', borderRadius: '4px', color: '#f39c12', fontSize: '13px', textAlign: 'center', marginTop: '8px' }}>
+                ⚡ <strong>Partial SP Adjust + Hold:</strong> <strong>{effectiveAdjustedSP.toFixed(2)} SP</strong> will be adjusted from Advance SP, and remaining <strong>{excessSP.toFixed(2)} SP</strong> will be recorded as <strong>Hold</strong>.
+            </div>
         ) : (
             <>
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '20px', flexWrap: 'wrap', opacity: spCalculationType === 'Adjust' ? 0.5 : 1 }}>
+                {spCalculationType === 'Adjust' && excessSP === 0 && overallSPTotal > 0 && (
+                    <div style={{ padding: '10px', backgroundColor: '#19291e', border: '1px dashed #2ecc71', borderRadius: '4px', color: '#2ecc71', fontSize: '12.5px', textAlign: 'center', marginBottom: '12px' }}>
+                        ✅ Full <strong>{effectiveAdjustedSP.toFixed(2)} SP</strong> will be adjusted from Advance SP. (Adv. SP left after bill: <strong>{(availableAdvSP - effectiveAdjustedSP).toFixed(2)}</strong>)
+                    </div>
+                )}
+                {spCalculationType === 'Adjust' && excessSP > 0 && spRemainderMode === 'Regular' && (
+                    <div style={{ padding: '8px 12px', backgroundColor: '#252116', border: '1px solid #bfa15f', borderRadius: '4px', color: '#f39c12', fontSize: '12.5px', marginBottom: '12px' }}>
+                        ⚡ <strong>Partial SP Split:</strong> <strong>{effectiveAdjustedSP.toFixed(2)} SP</strong> adjusted from Advance SP — settle remaining <strong>{excessSP.toFixed(2)} SP</strong> below:
+                    </div>
+                )}
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '20px', flexWrap: 'wrap', opacity: isSpActionsDisabled ? 0.5 : 1 }}>
                     {/* Action Type Checkboxes */}
                     <div style={{ display: 'flex', gap: '15px', alignItems: 'center', minHeight: '34px', flexWrap: 'wrap' }}>
-                        <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: spCalculationType === 'Adjust' ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap' }}>
-                            <input type="checkbox" value="Bill Approved" disabled={spCalculationType === 'Adjust'} checked={selectedActionTypes.includes('Bill Approved')} onChange={() => handleActionTypeToggle('Bill Approved')} style={{ accentColor: '#bfa15f', width: '16px', height: '16px' }} /> Bill Approved
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: isSpActionsDisabled ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap' }}>
+                            <input type="checkbox" value="Bill Approved" disabled={isSpActionsDisabled} checked={selectedActionTypes.includes('Bill Approved')} onChange={() => handleActionTypeToggle('Bill Approved')} style={{ accentColor: '#bfa15f', width: '16px', height: '16px' }} /> Bill Approved
                         </label>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: spCalculationType === 'Adjust' ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap' }}>
-                                <input type="checkbox" value="Activation" disabled={spCalculationType === 'Adjust'} checked={selectedActionTypes.includes('Activation')} onChange={() => handleActionTypeToggle('Activation')} style={{ accentColor: '#bfa15f', width: '16px', height: '16px' }} /> Activation
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: isSpActionsDisabled ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap' }}>
+                                <input type="checkbox" value="Activation" disabled={isSpActionsDisabled} checked={selectedActionTypes.includes('Activation')} onChange={() => handleActionTypeToggle('Activation')} style={{ accentColor: '#bfa15f', width: '16px', height: '16px' }} /> Activation
                             </label>
                             {selectedActionTypes.includes('Activation') && (
                                 <div style={{ display: 'flex', flexDirection: 'row', gap: '8px', padding: '3px 8px', backgroundColor: '#1a1a1a', border: '1px solid #555', borderRadius: '4px' }}>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: spCalculationType === 'Adjust' ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap', fontSize: '12px' }}>
-                                        <input type="radio" name="actSubType" value="27" disabled={spCalculationType === 'Adjust'} checked={activationSubAction === '27'} onChange={(e) => {setActivationSubAction(e.target.value);}} style={{ accentColor: '#00acc1', width: '14px', height: '14px' }} /> 27
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: isSpActionsDisabled ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap', fontSize: '12px' }}>
+                                        <input type="radio" name="actSubType" value="27" disabled={isSpActionsDisabled} checked={activationSubAction === '27'} onChange={(e) => {setActivationSubAction(e.target.value);}} style={{ accentColor: '#00acc1', width: '14px', height: '14px' }} /> 27
                                     </label>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: spCalculationType === 'Adjust' ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap', fontSize: '12px' }}>
-                                        <input type="radio" name="actSubType" value="52" disabled={spCalculationType === 'Adjust'} checked={activationSubAction === '52'} onChange={(e) => {setActivationSubAction(e.target.value);}} style={{ accentColor: '#00acc1', width: '14px', height: '14px' }} /> 52
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: isSpActionsDisabled ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap', fontSize: '12px' }}>
+                                        <input type="radio" name="actSubType" value="52" disabled={isSpActionsDisabled} checked={activationSubAction === '52'} onChange={(e) => {setActivationSubAction(e.target.value);}} style={{ accentColor: '#00acc1', width: '14px', height: '14px' }} /> 52
                                     </label>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: spCalculationType === 'Adjust' ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap', fontSize: '12px' }}>
-                                        <input type="radio" name="actSubType" value="100" disabled={spCalculationType === 'Adjust'} checked={activationSubAction === '100'} onChange={(e) => {setActivationSubAction(e.target.value);}} style={{ accentColor: '#00acc1', width: '14px', height: '14px' }} /> 100
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: isSpActionsDisabled ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap', fontSize: '12px' }}>
+                                        <input type="radio" name="actSubType" value="100" disabled={isSpActionsDisabled} checked={activationSubAction === '100'} onChange={(e) => {setActivationSubAction(e.target.value);}} style={{ accentColor: '#00acc1', width: '14px', height: '14px' }} /> 100
                                     </label>
                                 </div>
                             )}
                         </div>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: spCalculationType === 'Adjust' ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap' }}>
-                                <input type="checkbox" value="Repurchase" disabled={spCalculationType === 'Adjust'} checked={selectedActionTypes.includes('Repurchase')} onChange={() => handleActionTypeToggle('Repurchase')} style={{ accentColor: '#bfa15f', width: '16px', height: '16px' }} /> Repurchase
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: isSpActionsDisabled ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap' }}>
+                                <input type="checkbox" value="Repurchase" disabled={isSpActionsDisabled} checked={selectedActionTypes.includes('Repurchase')} onChange={() => handleActionTypeToggle('Repurchase')} style={{ accentColor: '#bfa15f', width: '16px', height: '16px' }} /> Repurchase
                             </label>
                             {selectedActionTypes.includes('Repurchase') && (
                                 <div style={{ display: 'flex', flexDirection: 'row', gap: '8px', padding: '3px 8px', backgroundColor: '#1a1a1a', border: '1px solid #555', borderRadius: '4px' }}>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: spCalculationType === 'Adjust' ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap', fontSize: '12px' }}>
-                                        <input type="radio" name="repSubType" value="SAO" disabled={spCalculationType === 'Adjust'} checked={repurchaseSubAction === 'SAO'} onChange={(e) => {setRepurchaseSubAction(e.target.value);}} style={{ accentColor: '#00acc1', width: '14px', height: '14px' }} /> SAO
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: isSpActionsDisabled ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap', fontSize: '12px' }}>
+                                        <input type="radio" name="repSubType" value="SAO" disabled={isSpActionsDisabled} checked={repurchaseSubAction === 'SAO'} onChange={(e) => {setRepurchaseSubAction(e.target.value);}} style={{ accentColor: '#00acc1', width: '14px', height: '14px' }} /> SAO
                                     </label>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: spCalculationType === 'Adjust' ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap', fontSize: '12px' }}>
-                                        <input type="radio" name="repSubType" value="SGO" disabled={spCalculationType === 'Adjust'} checked={repurchaseSubAction === 'SGO'} onChange={(e) => {setRepurchaseSubAction(e.target.value);}} style={{ accentColor: '#00acc1', width: '14px', height: '14px' }} /> SGO
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: isSpActionsDisabled ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap', fontSize: '12px' }}>
+                                        <input type="radio" name="repSubType" value="SGO" disabled={isSpActionsDisabled} checked={repurchaseSubAction === 'SGO'} onChange={(e) => {setRepurchaseSubAction(e.target.value);}} style={{ accentColor: '#00acc1', width: '14px', height: '14px' }} /> SGO
                                     </label>
                                 </div>
                             )}
@@ -1943,7 +2273,7 @@ function SalesVoucher() {
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px', width: '130px' }}>
                                 <label style={{ fontSize: '11px', color: '#bfa15f', textTransform: 'uppercase', margin: 0, fontWeight: 'bold' }}>For ID</label>
                                 <span
-                                    style={{ fontSize: '11px', color: '#bfa15f', cursor: spCalculationType === 'Adjust' ? 'not-allowed' : 'pointer', pointerEvents: spCalculationType === 'Adjust' ? 'none' : 'auto', textDecoration: 'underline', fontWeight: 'bold' }}
+                                    style={{ fontSize: '11px', color: '#bfa15f', cursor: isSpActionsDisabled ? 'not-allowed' : 'pointer', pointerEvents: isSpActionsDisabled ? 'none' : 'auto', textDecoration: 'underline', fontWeight: 'bold' }}
                                     onClick={handleOpenAddCustomerModal}
                                     title="Add New Customer"
                                 >
@@ -1955,7 +2285,7 @@ function SalesVoucher() {
                                     type="text"
                                     className="uniform-input"
                                     value={forId}
-                                    disabled={spCalculationType === 'Adjust'}
+                                    disabled={isSpActionsDisabled}
                                     autoComplete="off"
                                     onFocus={() => setActiveCustDropdown('sp_for_id')}
                                     onChange={(e) => {
@@ -1971,7 +2301,7 @@ function SalesVoucher() {
                                     style={{ width: '130px', height: '32px' }}
                                     placeholder="Search / For ID"
                                 />
-                                {activeCustDropdown === 'sp_for_id' && spCalculationType !== 'Adjust' && (
+                                {activeCustDropdown === 'sp_for_id' && !isSpActionsDisabled && (
                                     <ul className="sales-dropdown-list" style={{ minWidth: '220px' }}>
                                         {filteredSpForId.length > 0 ? (
                                             filteredSpForId.slice(0, 30).map((c) => (
@@ -2001,7 +2331,7 @@ function SalesVoucher() {
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px', width: '150px' }}>
                                 <label style={{ fontSize: '11px', color: '#bfa15f', textTransform: 'uppercase', margin: 0, fontWeight: 'bold' }}>For Name</label>
                                 <span
-                                    style={{ fontSize: '11px', color: '#bfa15f', cursor: spCalculationType === 'Adjust' ? 'not-allowed' : 'pointer', pointerEvents: spCalculationType === 'Adjust' ? 'none' : 'auto', textDecoration: 'underline', fontWeight: 'bold' }}
+                                    style={{ fontSize: '11px', color: '#bfa15f', cursor: isSpActionsDisabled ? 'not-allowed' : 'pointer', pointerEvents: isSpActionsDisabled ? 'none' : 'auto', textDecoration: 'underline', fontWeight: 'bold' }}
                                     onClick={handleOpenAddCustomerModal}
                                     title="Add New Customer"
                                 >
@@ -2013,7 +2343,7 @@ function SalesVoucher() {
                                     type="text"
                                     className="uniform-input"
                                     value={forName}
-                                    disabled={spCalculationType === 'Adjust'}
+                                    disabled={isSpActionsDisabled}
                                     autoComplete="off"
                                     onFocus={() => setActiveCustDropdown('sp_for_name')}
                                     onChange={(e) => {
@@ -2029,7 +2359,7 @@ function SalesVoucher() {
                                     style={{ width: '150px', height: '32px' }}
                                     placeholder="Search / For Name"
                                 />
-                                {activeCustDropdown === 'sp_for_name' && spCalculationType !== 'Adjust' && (
+                                {activeCustDropdown === 'sp_for_name' && !isSpActionsDisabled && (
                                     <ul className="sales-dropdown-list" style={{ minWidth: '220px' }}>
                                         {filteredSpForName.length > 0 ? (
                                             filteredSpForName.slice(0, 30).map((c) => (
@@ -2056,21 +2386,21 @@ function SalesVoucher() {
                         
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                             <label style={{ fontSize: '11px', color: '#bfa15f', textTransform: 'uppercase', margin: 0, fontWeight: 'bold' }}>Use SP</label>
-                            <input type="number" step="0.01" className="uniform-input" value={useSP} disabled={spCalculationType === 'Adjust'} onChange={(e) => setUseSP(e.target.value)} style={{ width: '70px', height: '32px' }} />
+                            <input type="number" step="0.01" className="uniform-input" value={useSP} disabled={isSpActionsDisabled} onChange={(e) => setUseSP(e.target.value)} style={{ width: '70px', height: '32px' }} />
                         </div>
 
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                             <label style={{ fontSize: '11px', color: '#bfa15f', textTransform: 'uppercase', margin: 0, fontWeight: 'bold' }}>Remain SP</label>
-                            <input type="text" readOnly disabled={spCalculationType === 'Adjust'} className="uniform-input" value={spCalculationType === 'Adjust' ? '0.00' : (overallSPTotal - customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0) - (parseFloat(useSP) || 0)).toFixed(2)} style={{ width: '70px', height: '32px', backgroundColor: '#333', color: '#999' }} />
+                            <input type="text" readOnly disabled={isSpActionsDisabled} className="uniform-input" value={isSpActionsDisabled ? '0.00' : Math.max(0, targetSPForActions - customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0) - (parseFloat(useSP) || 0)).toFixed(2)} style={{ width: '70px', height: '32px', backgroundColor: '#333', color: '#999' }} />
                         </div>
 
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                             <label style={{ fontSize: '11px', color: '#bfa15f', textTransform: 'uppercase', margin: 0, fontWeight: 'bold' }}>Remarks</label>
-                            <input type="text" className="uniform-input" value={actionRemarks} disabled={spCalculationType === 'Adjust'} onChange={(e) => setActionRemarks(e.target.value)} style={{ width: '110px', height: '32px' }} placeholder="Remarks" />
+                            <input type="text" className="uniform-input" value={actionRemarks} disabled={isSpActionsDisabled} onChange={(e) => setActionRemarks(e.target.value)} style={{ width: '110px', height: '32px' }} placeholder="Remarks" />
                         </div>
 
                         <div style={{ display: 'flex', flexDirection: 'column' }}>
-                            <button className="btn-add" onClick={handleAddCustomerAction} disabled={spCalculationType === 'Adjust' || (overallSPTotal > 0 && (overallSPTotal - customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0)) <= 0)} style={{ padding: '0 18px', height: '32px', fontSize: '13px', borderRadius: '4px', opacity: (spCalculationType === 'Adjust' || (overallSPTotal > 0 && (overallSPTotal - customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0)) <= 0)) ? 0.5 : 1, cursor: spCalculationType === 'Adjust' ? 'not-allowed' : 'pointer' }}>Add</button>
+                            <button className="btn-add" onClick={handleAddCustomerAction} disabled={isSpActionsDisabled || (targetSPForActions > 0 && (targetSPForActions - customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0)) <= 0)} style={{ padding: '0 18px', height: '32px', fontSize: '13px', borderRadius: '4px', opacity: (isSpActionsDisabled || (targetSPForActions > 0 && (targetSPForActions - customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0)) <= 0)) ? 0.5 : 1, cursor: isSpActionsDisabled ? 'not-allowed' : 'pointer' }}>Add</button>
                         </div>
                     </div>
                 </div>
@@ -2117,8 +2447,18 @@ function SalesVoucher() {
 
       {/* BOTTOM TOTALS & ACTIONS */}
       <div className="footer-pane" style={{ padding: '20px', background: '#1a1a1a', borderTop: '2px solid #333' }}>
-        <div className="payment-info" style={{ flex: 1.5 }}>
-          {paymentMode === 'Cash & Credit' && (
+        <div className="payment-info" style={{ flex: 1.5, display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {effectiveAdvanceAdjusted > 0 && (
+            <div style={{ display: 'flex', gap: '15px', background: '#19291e', padding: '8px 14px', borderRadius: '6px', border: '1px solid #2ecc71', width: 'fit-content', fontSize: '13px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <span style={{ color: '#2ecc71', fontWeight: 'bold' }}>
+                Advance Adjusted: ₹{effectiveAdvanceAdjusted.toLocaleString('en-IN')}
+              </span>
+              <span style={{ color: remainingPayable > 0 ? '#f39c12' : '#2ecc71', fontWeight: 'bold' }}>
+                | Remaining Payable ({effectiveRemainingMode}): ₹{remainingPayable.toLocaleString('en-IN')}
+              </span>
+            </div>
+          )}
+          {effectiveRemainingMode === 'Cash & Credit' && (
             <div style={{ display: 'flex', gap: '15px', background: '#222', padding: '10px 15px', borderRadius: '6px', border: '1px solid #444', width: 'fit-content' }}>
                 <div className="input-box">
                     <label>CASH AMOUNT</label>
@@ -2130,7 +2470,7 @@ function SalesVoucher() {
                 </div>
             </div>
           )}
-          {paymentMode === 'Cash & UPI' && (
+          {effectiveRemainingMode === 'Cash & UPI' && (
             <div style={{ display: 'flex', gap: '15px', background: '#222', padding: '10px 15px', borderRadius: '6px', border: '1px solid #444', width: 'fit-content' }}>
                 <div className="input-box">
                     <label>CASH AMOUNT</label>
@@ -2142,7 +2482,7 @@ function SalesVoucher() {
                 </div>
             </div>
           )}
-          {paymentMode === 'Cash & UPI & Credit' && (
+          {effectiveRemainingMode === 'Cash & UPI & Credit' && (
             <div style={{ display: 'flex', gap: '15px', background: '#222', padding: '10px 15px', borderRadius: '6px', border: '1px solid #444', width: 'fit-content' }}>
                 <div className="input-box">
                     <label>CASH AMOUNT</label>
@@ -2172,7 +2512,14 @@ function SalesVoucher() {
         </div>
         
         <div className="final-actions" style={{ justifyContent: 'flex-end' }}>
-          <button className="btn-makebill" onClick={handleSubmit} disabled={!['Hold', 'Adjust'].includes(spCalculationType) && overallSPTotal > 0 && (overallSPTotal - customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0)) > 0} style={{ opacity: (!['Hold', 'Adjust'].includes(spCalculationType) && overallSPTotal > 0 && (overallSPTotal - customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0)) > 0) ? 0.5 : 1 }}>Make Bill</button>
+          <button
+            className="btn-makebill"
+            onClick={handleSubmit}
+            disabled={targetSPForActions > 0 && (targetSPForActions - customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0)) > 0.01}
+            style={{ opacity: (targetSPForActions > 0 && (targetSPForActions - customerActionsList.reduce((acc, curr) => acc + (parseFloat(curr.useSP) || 0), 0)) > 0.01) ? 0.5 : 1 }}
+          >
+            Make Bill
+          </button>
           <button className="btn-reset" onClick={handleReset}>Reset</button>
         </div>
       </div>

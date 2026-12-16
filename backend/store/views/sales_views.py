@@ -259,23 +259,43 @@ def _build_and_render_invoice_pdf(invoice_no, request=None):
     cash_amt_val = safe_int_round(first_record.cash) if getattr(first_record, 'cash', None) is not None else 0
     credit_amt_val = safe_int_round(first_record.credit) if getattr(first_record, 'credit', None) is not None else 0
     upi_amt_val = safe_int_round(first_record.upi) if getattr(first_record, 'upi', None) is not None else 0
+    advance_adjusted_val = safe_int_round(getattr(first_record, 'advance_adjusted', 0) or 0)
+    if advance_adjusted_val == 0 and (first_record.payment_mode or '').strip().lower() == 'adjust':
+        advance_adjusted_val = grand_total_val
 
     # Also load SP adjustments if any
     sp_adj_records = BillwiseSPSettlement.objects.filter(inv_no=str(inv_lookup), firm_id__iexact=firm_id)
     cleaned_sp_adjustments = []
     tsp_status_val = (getattr(first_record, 'tsp_status', '') or '').strip()
+    adjusted_sp_val = round(safe_float(getattr(first_record, 'adjusted_sp', 0) or 0), 2)
+    if adjusted_sp_val == 0 and (tsp_status_val == 'Adjusted' or (first_record.payment_mode or '').strip().lower() == 'adjust'):
+        adjusted_sp_val = round(total_tsp, 2)
+
     is_hold_sp = (tsp_status_val == 'Hold')
-    is_adjusted_sp = (tsp_status_val == 'Adjusted') or ((first_record.payment_mode or '').strip() == 'Adjust')
-    for idx, adj in enumerate(sp_adj_records, 1):
+    is_adjusted_sp = False
+    is_partial_adjusted_sp = False
+    remaining_sp_hold = 0.0
+
+    for adj in sp_adj_records:
         if adj.status == 'Hold' or adj.used_in == 'Hold':
-            is_hold_sp = True
-        cleaned_sp_adjustments.append({
-            'slno': idx,
-            'for_id': adj.for_id or '-',
-            'name': adj.for_name or '-',
-            'sp': safe_float(adj.used_sp or 0),
-            'used_in': adj.used_in or '-'
-        })
+            if adjusted_sp_val > 0 or tsp_status_val == 'Adj+Hold':
+                remaining_sp_hold += safe_float(adj.used_sp or 0)
+            else:
+                is_hold_sp = True
+        else:
+            cleaned_sp_adjustments.append({
+                'slno': len(cleaned_sp_adjustments) + 1,
+                'for_id': adj.for_id or '-',
+                'name': adj.for_name or '-',
+                'sp': safe_float(adj.used_sp or 0),
+                'used_in': adj.used_in or '-'
+            })
+
+    if adjusted_sp_val > 0 and (cleaned_sp_adjustments or remaining_sp_hold > 0 or tsp_status_val in ['Partial Adjusted', 'Adj+Hold']):
+        is_partial_adjusted_sp = True
+        is_hold_sp = False
+    elif tsp_status_val == 'Adjusted' or ((first_record.payment_mode or '').strip().lower() == 'adjust' and not is_hold_sp and not cleaned_sp_adjustments):
+        is_adjusted_sp = True
 
     invoice_data = {
         'invoice': str(first_record.invoice or invoice_no),
@@ -304,12 +324,16 @@ def _build_and_render_invoice_pdf(invoice_no, request=None):
         'sgst': 0,
         'bill_settlement_amt': settlement_amt,
         'logo_base64': logo_base64,
+        'advance_adjusted_amt': advance_adjusted_val,
         'cash_amt': cash_amt_val,
         'credit_amt': credit_amt_val,
         'upi_amt': upi_amt_val,
         'sold_by': first_record.sold_by or 'Admin',
         'is_hold_sp': is_hold_sp,
         'is_adjusted_sp': is_adjusted_sp,
+        'is_partial_adjusted_sp': is_partial_adjusted_sp,
+        'adjusted_sp_amt': round(adjusted_sp_val, 2),
+        'remaining_sp_hold': round(remaining_sp_hold, 2),
         'sp_adjustments': cleaned_sp_adjustments,
     }
 
