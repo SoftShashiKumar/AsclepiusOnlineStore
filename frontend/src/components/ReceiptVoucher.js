@@ -362,6 +362,8 @@ const ReceiptVoucher = () => {
   const remainingDueAfterReceipt = currentDueNum > 0 ? Math.round(Math.max(0, currentDueNum - numericAmount) * 100) / 100 : 0;
   const advanceAdded = Math.round(Math.max(0, numericAmount - oldDueSettled) * 100) / 100;
   const totalAdvanceAfterReceipt = Math.round(((currentDueNum < 0 ? Math.abs(currentDueNum) : 0) + advanceAdded) * 100) / 100;
+  const hasNewAdvance = Boolean(selectedCustomerId) && advanceAdded > 0;
+  const effectiveTotalBuySP = hasNewAdvance ? totalBuySP : 0;
 
   const ACTION_TYPE_ORDER = ['Bill Approved', 'Activation', 'Repurchase'];
 
@@ -391,6 +393,14 @@ const ReceiptVoucher = () => {
   }, [spCalculationType]);
 
   useEffect(() => {
+    if (!hasNewAdvance) {
+      if (buySp !== '0') setBuySp('0');
+      setUseSP('');
+      if (customerActionsList.length > 0) {
+        setCustomerActionsList([]);
+      }
+      return;
+    }
     if (totalBuySP <= 0) {
       setUseSP('');
       if (customerActionsList.length > 0) {
@@ -404,7 +414,7 @@ const ReceiptVoucher = () => {
     }
     const rem = Math.max(0, Math.round((totalBuySP - distributedSP) * 100) / 100);
     setUseSP(rem >= 0 ? rem.toString() : '0');
-  }, [totalBuySP, distributedSP, spCalculationType]);
+  }, [hasNewAdvance, totalBuySP, distributedSP, spCalculationType]);
 
   const resetSpCalculationStates = () => {
     setSpCalculationType('Advance');
@@ -493,7 +503,7 @@ const ReceiptVoucher = () => {
       return;
     }
 
-    if (totalBuySP > 0 && remainingSP > 0.01) {
+    if (effectiveTotalBuySP > 0 && remainingSP > 0.01) {
       alert("Kripya poora Buy SP SP Calculation box me Add karein!");
       return;
     }
@@ -520,10 +530,10 @@ const ReceiptVoucher = () => {
       mode: mode,
       amount: parseFloat(amount),
       for_bill_no: forBillNo,
-      paid_against: (advanceAdded > 0 || totalBuySP > 0) ? 'Advanced' : 'Old Bill',
-      buy_sp: totalBuySP,
-      spCalculationType: totalBuySP > 0 ? 'Advance' : 'Regular',
-      customerActions: totalBuySP > 0 ? customerActionsList : [],
+      paid_against: (advanceAdded > 0 || effectiveTotalBuySP > 0) ? 'Advanced' : 'Old Bill',
+      buy_sp: effectiveTotalBuySP,
+      spCalculationType: effectiveTotalBuySP > 0 ? 'Advance' : 'Regular',
+      customerActions: effectiveTotalBuySP > 0 ? customerActionsList : [],
       remarks: finalRemarks,
       firm_id: currentFirm
     };
@@ -818,9 +828,9 @@ const ReceiptVoucher = () => {
         <fieldset className="receipt-fieldset">
           <legend className="receipt-legend">Voucher & Payment Details</legend>
 
-          <div className="receipt-form-grid">
+          <div className="receipt-voucher-inline-row">
             {/* Receipt ID */}
-            <div className="receipt-form-group">
+            <div className="receipt-form-group" style={{ flex: '0.7 1 95px' }}>
               <label>Receipt ID</label>
               <input
                 type="text"
@@ -831,7 +841,7 @@ const ReceiptVoucher = () => {
             </div>
 
             {/* Date */}
-            <div className="receipt-form-group">
+            <div className="receipt-form-group" style={{ flex: '0.9 1 125px' }}>
               <label>Date</label>
               <input
                 type="date"
@@ -841,8 +851,8 @@ const ReceiptVoucher = () => {
             </div>
 
             {/* For Bill No. (Optional) */}
-            <div className="receipt-form-group">
-              <label>For Bill No. (Optional)</label>
+            <div className="receipt-form-group" style={{ flex: '0.85 1 115px' }}>
+              <label>For Bill No.</label>
               <input
                 type="text"
                 placeholder="Ex: INV-1024"
@@ -851,35 +861,8 @@ const ReceiptVoucher = () => {
               />
             </div>
 
-            {/* Buy SP (Always visible, default 0 — >0 activates SP Calculation & adjust-sp) */}
-            <div className="receipt-form-group">
-              <label style={{ color: '#00f5d4', fontWeight: 'bold' }}>Buy SP (Default: 0)</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                placeholder="0"
-                value={buySp}
-                onFocus={(e) => {
-                  if (e.target.value === '0') setBuySp('');
-                }}
-                onBlur={(e) => {
-                  if (e.target.value === '') setBuySp('0');
-                }}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setBuySp(val);
-                  if (parseFloat(val) > 0 && selectedCustomerId && !forId && spCalculationType !== 'Adjust') {
-                    setForId(dsCodeSearch || '');
-                    setForName(nameSearch || selectedCustomerName || '');
-                  }
-                }}
-                style={{ borderColor: totalBuySP > 0 ? '#00f5d4' : '#495057' }}
-              />
-            </div>
-
             {/* Payment Mode */}
-            <div className="receipt-form-group">
+            <div className="receipt-form-group" style={{ flex: '0.9 1 125px' }}>
               <label>Payment Mode</label>
               <select
                 value={mode}
@@ -899,8 +882,8 @@ const ReceiptVoucher = () => {
             </div>
 
             {/* Received Amount */}
-            <div className="receipt-form-group">
-              <label style={{ color: '#00f5d4', fontWeight: 'bold' }}>Received Amount (Total ₹) *</label>
+            <div className="receipt-form-group" style={{ flex: '1 1 135px' }}>
+              <label style={{ color: '#00f5d4', fontWeight: 'bold' }}>Received Amount (₹) *</label>
               <input
                 type="number"
                 step="1"
@@ -923,8 +906,8 @@ const ReceiptVoucher = () => {
             {/* If Cash & UPI: Split inputs */}
             {mode === 'Cash & UPI' && (
               <>
-                <div className="receipt-form-group">
-                  <label style={{ color: '#bfa15f', fontWeight: 'bold' }}>💵 Cash Amount (₹)</label>
+                <div className="receipt-form-group" style={{ flex: '0.8 1 105px' }}>
+                  <label style={{ color: '#bfa15f', fontWeight: 'bold' }}>💵 Cash (₹)</label>
                   <input
                     type="number"
                     step="0.01"
@@ -940,8 +923,8 @@ const ReceiptVoucher = () => {
                   />
                 </div>
 
-                <div className="receipt-form-group">
-                  <label style={{ color: '#bfa15f', fontWeight: 'bold' }}>📱 UPI Amount (₹)</label>
+                <div className="receipt-form-group" style={{ flex: '0.8 1 105px' }}>
+                  <label style={{ color: '#bfa15f', fontWeight: 'bold' }}>📱 UPI (₹)</label>
                   <input
                     type="number"
                     step="0.01"
@@ -960,7 +943,7 @@ const ReceiptVoucher = () => {
             )}
 
             {/* Remarks / Details */}
-            <div className="receipt-form-group full-width">
+            <div className="receipt-form-group" style={{ flex: '1.6 1 180px' }}>
               <label>Remarks / Details</label>
               <input
                 type="text"
@@ -1017,13 +1000,16 @@ const ReceiptVoucher = () => {
           )}
         </fieldset>
 
-        {/* 3. SP CALCULATION SECTION (Appears automatically when Buy SP > 0) */}
-        {totalBuySP > 0 && (
+        {/* 3. SP CALCULATION SECTION (Visible only when payment exceeds dues -> Advance Added > 0) */}
+        {hasNewAdvance && (
           <fieldset className="receipt-fieldset receipt-sp-fieldset">
             <legend className="receipt-legend">SP Calculation</legend>
 
-            {/* Header: Calculation Mode on the LEFT (Advance only) */}
-            <div className="receipt-sp-header" style={{ marginBottom: '15px' }}>
+            {/* Header: Calculation Mode + Buy SP side-by-side */}
+            <div
+              className={`receipt-sp-header ${totalBuySP <= 0 ? 'is-hold' : ''}`}
+              style={{ marginBottom: totalBuySP > 0 ? '15px' : '0' }}
+            >
               <label className="receipt-sp-mode-label">
                 Calculation Mode:
               </label>
@@ -1040,9 +1026,46 @@ const ReceiptVoucher = () => {
               >
                 <option value="Advance">Advance</option>
               </select>
+
+              <label className="receipt-sp-mode-label" style={{ color: '#00f5d4', marginLeft: '10px' }}>
+                Buy SP:
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="0"
+                value={buySp}
+                onFocus={(e) => {
+                  if (e.target.value === '0') setBuySp('');
+                }}
+                onBlur={(e) => {
+                  if (e.target.value === '') setBuySp('0');
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setBuySp(val);
+                  if (parseFloat(val) > 0 && selectedCustomerId && !forId && spCalculationType !== 'Adjust') {
+                    setForId(dsCodeSearch || '');
+                    setForName(nameSearch || selectedCustomerName || '');
+                  }
+                }}
+                className="receipt-sp-input"
+                style={{
+                  width: '110px',
+                  fontWeight: 'bold',
+                  borderColor: totalBuySP > 0 ? '#00f5d4' : '#495057'
+                }}
+              />
+
+              {totalBuySP <= 0 && (
+                <span style={{ fontSize: '12.5px', color: '#aaa', fontStyle: 'italic' }}>
+                  (SP buy karna ho toh 0 badhayein, warna direct Submit karein)
+                </span>
+              )}
             </div>
 
-            {spCalculationType === 'Hold' ? (
+            {totalBuySP > 0 && (spCalculationType === 'Hold' ? (
               <div className="receipt-sp-hold-banner">
                 ⏸️ <strong>SP on Hold:</strong> All SP adjustment options are hidden. Submit is enabled, and Buy SP ({totalBuySP.toFixed(2)}) will be recorded as <strong>Hold</strong> in Adjust SP Settlement.
               </div>
@@ -1282,7 +1305,7 @@ const ReceiptVoucher = () => {
                   </div>
                 )}
               </>
-            )}
+            ))}
           </fieldset>
         )}
 
@@ -1290,7 +1313,7 @@ const ReceiptVoucher = () => {
         <div className="receipt-actions-bar">
           <button
             type="submit"
-            disabled={loading || (totalBuySP > 0 && remainingSP > 0.01)}
+            disabled={loading || (effectiveTotalBuySP > 0 && remainingSP > 0.01)}
             className="btn-save-receipt"
           >
             {loading ? 'Saving Receipt...' : '🚀 Submit & Open PDF'}

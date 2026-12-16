@@ -204,6 +204,18 @@
     margin-bottom: 5px;
 }
 
+.receipt-voucher-inline-row {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 12px;
+    align-items: flex-end;
+    margin-bottom: 5px;
+}
+
+.receipt-voucher-inline-row .receipt-form-group {
+    min-width: 0;
+}
+
 /* Form Groups */
 .receipt-form-group {
     display: flex;
@@ -446,6 +458,14 @@
     .receipt-form-grid {
         grid-template-columns: repeat(2, 1fr);
     }
+
+    .receipt-voucher-inline-row {
+        flex-wrap: wrap;
+    }
+
+    .receipt-voucher-inline-row .receipt-form-group {
+        flex: 1 1 calc(50% - 12px) !important;
+    }
 }
 
 @media screen and (max-width: 650px) {
@@ -467,6 +487,10 @@
     .receipt-form-grid {
         grid-template-columns: 1fr;
         gap: 12px;
+    }
+
+    .receipt-voucher-inline-row .receipt-form-group {
+        flex: 1 1 100% !important;
     }
 
     .receipt-dues-box {
