@@ -17,7 +17,7 @@ function CustomersManager() {
 
   const [currentCustomerId, setCurrentCustomerId] = useState(null);
   const [customersList, setCustomersList] = useState([]); 
-  const [sortOption, setSortOption] = useState('id-asc'); 
+  const [sortOption, setSortOption] = useState('credit-adv'); 
 
   // 📦 Customer Add/Edit Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -286,14 +286,23 @@ function CustomersManager() {
     }
 
     // Sorting
-    if (sortOption === 'id-asc') {
-      list.sort((a, b) => a.id - b.id);
-    } else if (sortOption === 'id-desc') {
-      list.sort((a, b) => b.id - a.id);
+    if (sortOption === 'credit-adv') {
+      const getGroupRank = (c) => {
+        const dues = parseFloat(c.current_dues) || 0;
+        const advSp = parseFloat(c.advanced_sp) || 0;
+        if (dues > 0) return 0; // Credit wale DS pehle
+        if (dues < 0 || advSp > 0) return 1; // Advance wale uske baad
+        return 2; // 0 balance wale last me
+      };
+      list.sort((a, b) => {
+        const rankDiff = getGroupRank(a) - getGroupRank(b);
+        if (rankDiff !== 0) return rankDiff;
+        return (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
+      });
     } else if (sortOption === 'name-asc') {
-      list.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      list.sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }));
     } else if (sortOption === 'name-desc') {
-      list.sort((a, b) => (b.name || '').localeCompare(a.name || ''));
+      list.sort((a, b) => (b.name || '').localeCompare(a.name || '', undefined, { sensitivity: 'base' }));
     } else if (sortOption === 'credit-desc') {
       list.sort((a, b) => (parseFloat(b.current_dues) || 0) - (parseFloat(a.current_dues) || 0));
     } else if (sortOption === 'credit-asc') {
@@ -465,8 +474,7 @@ function CustomersManager() {
             <div className="sort-controller-block">
               <label className="sort-label-text">Sort By: </label>
               <select value={sortOption} onChange={(e) => setSortOption(e.target.value)} className="sort-dropdown-field">
-                <option value="id-asc">🔢 ID (Ascending)</option>
-                <option value="id-desc">🔢 ID (Descending)</option>
+                <option value="credit-adv">💳 Credit + Adv</option>
                 <option value="name-asc">🔤 Name (A - Z)</option>
                 <option value="name-desc">🔤 Name (Z - A)</option>
                 <option value="credit-desc">💰 Balance (High to Low)</option>
