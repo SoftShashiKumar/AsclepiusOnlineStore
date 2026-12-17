@@ -8,7 +8,7 @@ from django.test import TestCase
 from rest_framework.test import APIRequestFactory
 
 from store.models import Customers, Sales, ReceiptVoucher, BillwiseSPSettlement, FirmProfile
-from store.views.customers_views import compute_customer_balance, get_customer_ledger
+from store.views.customers_views import compute_customer_balance, compute_customer_sp_balance, get_customer_ledger, get_customers
 from store.views.sales_views_new import save_invoice_mysql
 from store.views.receipt_views import save_receipt_voucher
 from store.views.sp_views import get_hold_sales, submit_unhold_sale
@@ -107,7 +107,7 @@ class CustomerLedgerIsolationTests(TestCase):
         res_3664 = get_customer_ledger(req_3664, self.puja_3664.id)
         docs_3664 = [t['doc_no'] for t in res_3664.data['transactions']]
         self.assertEqual(docs_3664, ['Invoice #107', f'REC-{ReceiptVoucher.objects.first().r_id}'])
-        self.assertEqual(res_3664.data['customer_info']['advanced_sp'], 50.0)
+        self.assertEqual(res_3664.data['customer_info']['advanced_sp'], 32.0)
 
         req_s125 = self.factory.get(f'/api/customers/ledger/{self.puja_s125.id}/?firm_id=SHREE')
         res_s125 = get_customer_ledger(req_s125, self.puja_s125.id)
@@ -407,6 +407,16 @@ class AdvanceAndPartialSPAdjustmentTests(TestCase):
         self.assertEqual(sp_row.status, 'Pending')
 
         # Subcase B: Hold remainder when Adv. SP = 5 and Bill TSP = 12
+        ReceiptVoucher.objects.create(
+            r_id=14,
+            customer_id=self.customer.id,
+            customer_name='Puja',
+            paid_in='Cash',
+            amount=Decimal('1000.00'),
+            paid_against='Advanced',
+            buy_sp=Decimal('5.00'),
+            firm_id='SHREE',
+        )
         self.customer.advanced_sp = Decimal('5.00')
         self.customer.save()
         res_hold = self._post_sale({
@@ -701,4 +711,66 @@ class UnholdSalesTests(TestCase):
         row = BillwiseSPSettlement.objects.get(inv_no='151', status='Pending')
         self.assertEqual(row.used_sp, Decimal('7.00'))
         self.assertEqual(row.remarks, 'Unhold on 16-12-2026')
+
+
+class LiveSPBalanceSelfHealTests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.sunita = Customers.objects.create(
+            cname='Sunita',
+            mobile1='8956895689',
+            referance='s23456',
+            address='bgp',
+            credit=-11828,
+            advanced_sp=Decimal('0.00'),  # Stale/zero DB value
+            firm_id='SHREE',
+        )
+        ReceiptVoucher.objects.create(
+            r_id=16,
+            customer_id=self.sunita.id,
+            customer_name='Sunita',
+            paid_in='Cash',
+            amount=Decimal('19998.00'),
+            paid_against='Advanced',
+            buy_sp=Decimal('100.00'),
+            firm_id='SHREE',
+        )
+        Sales.objects.create(
+            invoice=114,
+            asclepius_id='s23456',
+            customer='Sunita',
+            mobile='8956895689',
+            bill_date=date(2026, 12, 17),
+            payment_mode='Adjust',
+            bill_grand_total=8170,
+            cash=0,
+            upi=0,
+            credit=0,
+            advance_adjusted=Decimal('8170.00'),
+            adjusted_sp=Decimal('0.00'),  # Even if legacy/unset adjusted_sp
+            tsp=Decimal('50.00'),
+            tsp_status='Adjusted',
+            firm_id='SHREE',
+        )
+
+    def test_ledger_and_customers_self_heal_sp_balance_to_50(self):
+        self.assertEqual(compute_customer_sp_balance(self.sunita, 'SHREE'), 50.0)
+
+        req_ledger = self.factory.get(f'/api/customers/ledger/{self.sunita.id}/?firm_id=SHREE')
+        res_ledger = get_customer_ledger(req_ledger, self.sunita.id)
+        self.assertEqual(res_ledger.status_code, 200)
+        self.assertEqual(res_ledger.data['customer_info']['current_dues'], -11828.0)
+        self.assertEqual(res_ledger.data['customer_info']['advanced_sp'], 50.0)
+
+        self.sunita.refresh_from_db()
+        self.assertEqual(self.sunita.advanced_sp, Decimal('50.00'))
+
+        # Reset stale value and verify get_customers also heals it
+        self.sunita.advanced_sp = Decimal('0.00')
+        self.sunita.save()
+        req_list = self.factory.get('/api/get_customers/?firm_id=SHREE')
+        res_list = get_customers(req_list)
+        self.assertEqual(res_list.status_code, 200)
+        sunita_row = next(c for c in res_list.data['customers'] if c['id'] == self.sunita.id)
+        self.assertEqual(sunita_row['advanced_sp'], 50.0)
 

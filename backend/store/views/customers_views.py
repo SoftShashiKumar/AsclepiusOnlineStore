@@ -1,5 +1,6 @@
 import json
 import re
+from decimal import Decimal
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework.decorators import api_view
@@ -292,6 +293,45 @@ def compute_customer_balance(customer, firm_id):
         return float(customer.credit or 0)
 
 
+def compute_customer_sp_balance(customer, firm_id, sales_records=None, receipts=None):
+    """
+    Computes real-time live Advance SP balance for a customer from ReceiptVouchers and Sales.
+    Live Adv. SP = max(0, Total Buy SP on Advance Receipts - Total Adjusted SP on Sales)
+    """
+    try:
+        clean_firm = 'DEMO' if 'DEMO' in str(firm_id).upper() else ('SHREE' if 'SHREE' in str(firm_id).upper() else str(firm_id).upper())
+        if sales_records is None or receipts is None:
+            sales_records, receipts = _get_customer_sales_and_receipts(customer, clean_firm)
+
+        total_adv_sp_bought = sum(
+            float(r.buy_sp or 0)
+            for r in receipts
+            if float(r.buy_sp or 0) > 0
+        )
+
+        invoices_dict = {}
+        for s in sales_records:
+            inv_key = s.invoice if s.invoice else f"order_{s.sales_order_id or s.id}"
+            if inv_key not in invoices_dict:
+                adj_sp = float(getattr(s, 'adjusted_sp', 0) or 0)
+                tsp_status_val = (getattr(s, 'tsp_status', '') or '').strip()
+                if adj_sp > 0:
+                    used_adv_sp = adj_sp
+                elif tsp_status_val == 'Adjusted':
+                    used_adv_sp = float(s.tsp or 0)
+                else:
+                    used_adv_sp = 0.0
+                invoices_dict[inv_key] = used_adv_sp
+
+        total_adv_sp_used = sum(invoices_dict.values())
+        if total_adv_sp_bought == 0 and total_adv_sp_used == 0:
+            return round(float(getattr(customer, 'advanced_sp', 0) or 0.0), 2)
+        return round(max(0.0, total_adv_sp_bought - total_adv_sp_used), 2)
+    except Exception as e:
+        print(f"Error computing customer SP balance for {customer.id}: {e}")
+        return float(getattr(customer, 'advanced_sp', 0) or 0)
+
+
 # 🔥 2. Customer Ledger (Firm Scoped)
 @api_view(['GET'])
 def get_customer_ledger(request, customer_id):
@@ -389,13 +429,21 @@ def get_customer_ledger(request, customer_id):
             running_balance += (t['debit'] - t['credit'])
             t['balance'] = round(running_balance, 2)
 
-        # 🔄 Live balance calculation & automatic self-healing sync
+        # 🔄 Live balance & SP balance calculation & automatic self-healing sync
         due_bal = compute_customer_balance(customer, clean_firm)
+        adv_sp_bal = compute_customer_sp_balance(customer, clean_firm, sales_records=sales_records, receipts=receipts)
         try:
             rounded_due = int(round(due_bal))
+            dec_adv_sp = Decimal(str(round(adv_sp_bal, 2)))
+            fields_to_update = []
             if customer.credit != rounded_due:
                 customer.credit = rounded_due
-                customer.save(update_fields=['credit'])
+                fields_to_update.append('credit')
+            if Decimal(str(customer.advanced_sp or 0)) != dec_adv_sp:
+                customer.advanced_sp = dec_adv_sp
+                fields_to_update.append('advanced_sp')
+            if fields_to_update:
+                customer.save(update_fields=fields_to_update)
         except Exception:
             pass
 
@@ -409,7 +457,7 @@ def get_customer_ledger(request, customer_id):
                 'mobile1': customer.mobile1 or '',
                 'mobile2': customer.mobile2 or '',
                 'current_dues': due_bal,
-                'advanced_sp': float(getattr(customer, 'advanced_sp', 0) or 0)
+                'advanced_sp': adv_sp_bal
             },
             'customer': {
                 'id': customer.id,
@@ -418,7 +466,8 @@ def get_customer_ledger(request, customer_id):
                 'mobile': customer.mobile1 or '',
                 'address': customer.address or '',
                 'current_dues': due_bal,
-                'calculated_dues': due_bal
+                'calculated_dues': due_bal,
+                'advanced_sp': adv_sp_bal
             },
             'transactions': all_transactions
         }, status=status.HTTP_200_OK)
@@ -438,11 +487,19 @@ def get_customers(request):
         customers_list = []
         for c in customers_query:
             due_bal = compute_customer_balance(c, clean_firm)
+            adv_sp_bal = compute_customer_sp_balance(c, clean_firm)
             try:
                 rounded_due = int(round(due_bal))
+                dec_adv_sp = Decimal(str(round(adv_sp_bal, 2)))
+                fields_to_update = []
                 if c.credit != rounded_due:
                     c.credit = rounded_due
-                    c.save(update_fields=['credit'])
+                    fields_to_update.append('credit')
+                if Decimal(str(c.advanced_sp or 0)) != dec_adv_sp:
+                    c.advanced_sp = dec_adv_sp
+                    fields_to_update.append('advanced_sp')
+                if fields_to_update:
+                    c.save(update_fields=fields_to_update)
             except Exception:
                 pass
 
@@ -456,7 +513,7 @@ def get_customers(request):
                 'ds_id': c.referance if c.referance else '',
                 'remarks': c.remarks if c.remarks else '',
                 'current_dues': due_bal,
-                'advanced_sp': float(c.advanced_sp) if getattr(c, 'advanced_sp', None) else 0.0
+                'advanced_sp': adv_sp_bal
             })
             
         return Response({'success': True, 'customers': customers_list}, status=status.HTTP_200_OK)

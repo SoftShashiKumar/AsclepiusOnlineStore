@@ -11,8 +11,9 @@ from django.utils.dateparse import parse_date
 from django.conf import settings
 from store.models import FirmProfile, Customers, ReceiptVoucher, BillwiseSPSettlement
 from store.middleware import get_current_firm_id, get_current_firm_profile
+from decimal import Decimal
 from .number_to_words import convert_number_to_words
-from .customers_views import compute_customer_balance
+from .customers_views import compute_customer_balance, compute_customer_sp_balance
 from .sales_views_new import format_action_used_in, safe_float
 from weasyprint import HTML
 
@@ -196,15 +197,12 @@ def save_receipt_voucher(request):
         try:
             if customer:
                 due_bal = compute_customer_balance(customer, firm_id)
+                adv_sp_bal = compute_customer_sp_balance(customer, firm_id)
                 customer.credit = int(round(due_bal))
-
-                if buy_sp_val > 0:
-                    current_adv_sp = float(customer.advanced_sp) if getattr(customer, 'advanced_sp', None) else 0.0
-                    customer.advanced_sp = round(current_adv_sp + buy_sp_val, 2)
-
-                customer.save()
-        except Exception:
-            pass
+                customer.advanced_sp = Decimal(str(round(adv_sp_bal, 2)))
+                customer.save(update_fields=['credit', 'advanced_sp'])
+        except Exception as sync_err:
+            print(f"Receipt customer ledger sync error for {c_id}: {sync_err}")
 
         # Save SP Calculation rows into BillwiseSPSettlement (Adjust-SP page) ONLY when Buy SP > 0
         cleaned_sp_adjustments = []

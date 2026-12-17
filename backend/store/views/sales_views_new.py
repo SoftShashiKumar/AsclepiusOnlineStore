@@ -11,8 +11,9 @@ from django.db.models import Q
 from weasyprint import HTML, CSS
 from ..models import Sales, Customers, StockForSale, EstimatedSales, FirmProfile, ItemMaster, BillwiseSPSettlement
 from django.conf import settings
+from decimal import Decimal
 from .number_to_words import convert_number_to_words
-from .customers_views import compute_customer_balance
+from .customers_views import compute_customer_balance, compute_customer_sp_balance
 from store.middleware import get_current_firm_id, get_current_firm_profile
 
 # ==========================================
@@ -182,7 +183,7 @@ def save_invoice_mysql(request):
             if customer:
                 live_bal = compute_customer_balance(customer, clean_firm)
                 available_advance_money = round(max(0.0, -live_bal), 2)
-                available_adv_sp = round(float(getattr(customer, 'advanced_sp', 0) or 0.0), 2)
+                available_adv_sp = compute_customer_sp_balance(customer, clean_firm)
 
             # Determine Advance Money Adjusted for this bill
             if has_explicit_adv_money:
@@ -438,13 +439,13 @@ def save_invoice_mysql(request):
                     # Customer Ledger & Advanced SP Sync (Firm Scoped)
                     if customer:
                         try:
-                            if adjusted_sp_val > 0:
-                                customer.advanced_sp = max(0.0, round(available_adv_sp - adjusted_sp_val, 2))
+                            adv_sp_bal = compute_customer_sp_balance(customer, clean_firm)
                             due_bal = compute_customer_balance(customer, clean_firm)
+                            customer.advanced_sp = Decimal(str(round(adv_sp_bal, 2)))
                             customer.credit = int(round(due_bal))
-                            customer.save()
-                        except Exception:
-                            pass
+                            customer.save(update_fields=['credit', 'advanced_sp'])
+                        except Exception as sync_err:
+                            print(f"Sales customer ledger sync error for {customer.id}: {sync_err}")
 
             sales_order_id = data.get('salesOrderId')
             if sales_order_id:
