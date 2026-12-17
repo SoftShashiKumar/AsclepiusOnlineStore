@@ -241,6 +241,7 @@ const Navbar = ({ onLogout, role }) => {
                   <li><Link to="/sales" onClick={() => setIsOpen(false)}>Sales Voucher</Link></li>            
                   <li><Link to="/receipt-voucher" onClick={() => setIsOpen(false)}>Receipt</Link></li>
                   <li><Link to="/adjust-sp" onClick={() => setIsOpen(false)}>Adjust SP</Link></li>
+                  <li><Link to="/unhold-sales" onClick={() => setIsOpen(false)}>Unhold Sales</Link></li>
                 </ul>
               </li>
             )}

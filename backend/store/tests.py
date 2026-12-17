@@ -11,6 +11,7 @@ from store.models import Customers, Sales, ReceiptVoucher, BillwiseSPSettlement,
 from store.views.customers_views import compute_customer_balance, get_customer_ledger
 from store.views.sales_views_new import save_invoice_mysql
 from store.views.receipt_views import save_receipt_voucher
+from store.views.sp_views import get_hold_sales, submit_unhold_sale
 
 migration_0040 = importlib.import_module('store.migrations.0040_move_rec13_advance_to_puja_s125fer')
 
@@ -556,4 +557,148 @@ class ReceiptVoucherAutoAdvanceTests(TestCase):
         rec = ReceiptVoucher.objects.filter(customer_id=self.customer.id, firm_id='SHREE').last()
         self.assertEqual(rec.paid_against, 'Old Bill')
         self.assertFalse(BillwiseSPSettlement.objects.filter(inv_no=f'REC-{rec.r_id}').exists())
+
+
+class UnholdSalesTests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        FirmProfile.objects.create(firm_id='SHREE', subdomain='shree', firm_name='Shree Wellness Center')
+        self.customer = Customers.objects.create(
+            cname='Ramesh',
+            mobile1='9876543210',
+            referance='DS100',
+            credit=0,
+            advanced_sp=Decimal('5.00'),
+            firm_id='SHREE',
+        )
+
+    def _post_sale(self, payload):
+        req = self.factory.post(
+            '/api/save-invoice/?firm_id=SHREE',
+            data=json.dumps(payload),
+            content_type='application/json',
+            HTTP_X_FIRM_ID='SHREE',
+        )
+        with patch('store.views.sales_views_new.render_weasyprint_pdf', return_value=b'%PDF-1.4\n'):
+            return save_invoice_mysql(req)
+
+    def test_hold_sale_lists_and_unholds_to_adjust_sp_with_remark(self):
+        res_sale = self._post_sale({
+            'invoiceNumber': 150,
+            'billDate': '2026-12-14',
+            'firm_id': 'SHREE',
+            'selectedCustomerId': self.customer.id,
+            'asclepiusId': 'DS100',
+            'customerName': 'Ramesh',
+            'mobile': '9876543210',
+            'paymentMode': 'Cash',
+            'spCalculationType': 'Hold',
+            'overallBillTotal': 4200,
+            'overallSPTotal': 25,
+            'items': [{'itemName': 'HERBAL SYRUP', 'group': 'Wellroot', 'quantity': 2, 'rate': 2100, 'sp': 12.5, 'itemTotal': 4200, 'itemTotalSP': 25}],
+        })
+        self.assertEqual(res_sale.status_code, 200)
+
+        # 1. Verify Hold bill appears in get_hold_sales
+        req_list = self.factory.get('/api/unhold-sales/?firm_id=SHREE', HTTP_X_FIRM_ID='SHREE')
+        res_list = get_hold_sales(req_list)
+        self.assertEqual(res_list.status_code, 200)
+        list_data = json.loads(res_list.content)
+        self.assertEqual(len(list_data['data']), 1)
+        self.assertEqual(list_data['data'][0]['inv_no'], '150')
+        self.assertEqual(list_data['data'][0]['hold_sp'], 25.0)
+
+        # 2. Submit mismatched SP -> rejected (400)
+        req_bad = self.factory.post(
+            '/api/unhold-sales/submit/?firm_id=SHREE',
+            data=json.dumps({
+                'inv_no': '150',
+                'unhold_date': '2026-12-16',
+                'customerActions': [
+                    {'forId': 'DS101', 'forName': 'Suresh', 'types': ['Repurchase'], 'repurchaseSubType': 'SAO', 'useSP': 20}
+                ],
+            }),
+            content_type='application/json',
+            HTTP_X_FIRM_ID='SHREE',
+        )
+        self.assertEqual(submit_unhold_sale(req_bad).status_code, 400)
+
+        # 3. Submit full 25 SP split across two IDs
+        req_ok = self.factory.post(
+            '/api/unhold-sales/submit/?firm_id=SHREE',
+            data=json.dumps({
+                'inv_no': '150',
+                'unhold_date': '2026-12-16',
+                'customerActions': [
+                    {'forId': 'DS101', 'forName': 'Suresh', 'types': ['Repurchase'], 'repurchaseSubType': 'SAO', 'useSP': 15},
+                    {'forId': 'DS102', 'forName': 'Mahesh', 'types': ['Activation'], 'activationSubType': '27', 'useSP': 10, 'remarks': 'Urgent'},
+                ],
+            }),
+            content_type='application/json',
+            HTTP_X_FIRM_ID='SHREE',
+        )
+        res_ok = submit_unhold_sale(req_ok)
+        self.assertEqual(res_ok.status_code, 200)
+
+        # Hold row replaced with 2 Pending rows with "Unhold on 16-12-2026"
+        self.assertFalse(BillwiseSPSettlement.objects.filter(inv_no='150', status='Hold').exists())
+        pending_rows = list(BillwiseSPSettlement.objects.filter(inv_no='150', firm_id='SHREE', status='Pending').order_by('id'))
+        self.assertEqual(len(pending_rows), 2)
+        self.assertEqual(pending_rows[0].for_id, 'DS101')
+        self.assertEqual(pending_rows[0].used_sp, Decimal('15.00'))
+        self.assertEqual(pending_rows[0].remarks, 'Unhold on 16-12-2026')
+        self.assertEqual(pending_rows[1].for_id, 'DS102')
+        self.assertEqual(pending_rows[1].used_sp, Decimal('10.00'))
+        self.assertEqual(pending_rows[1].remarks, 'Urgent | Unhold on 16-12-2026')
+
+        # Sales items/amounts unchanged, SP metadata updated
+        sale = Sales.objects.get(invoice=150, firm_id='SHREE')
+        self.assertEqual(sale.bill_grand_total, 4200)
+        self.assertEqual(sale.cash, Decimal('4200.00'))
+        self.assertEqual(sale.tsp_status, 'Earned')
+        self.assertEqual(sale.for_ids, 'DS101,DS102')
+        self.assertEqual(sale.repurchase, 'SAO')
+        self.assertEqual(sale.activation, 'Act_27')
+
+        # Bill no longer in get_hold_sales
+        res_after = json.loads(get_hold_sales(req_list).content)
+        self.assertEqual(res_after['data'], [])
+
+    def test_adj_plus_hold_unhold_preserves_partial_adjusted_status(self):
+        self._post_sale({
+            'invoiceNumber': 151,
+            'billDate': '2026-12-15',
+            'firm_id': 'SHREE',
+            'selectedCustomerId': self.customer.id,
+            'asclepiusId': 'DS100',
+            'customerName': 'Ramesh',
+            'mobile': '9876543210',
+            'paymentMode': 'Cash',
+            'spCalculationType': 'Adjust',
+            'adjustedSPAmount': 5,
+            'spRemainderMode': 'Hold',
+            'overallBillTotal': 3000,
+            'overallSPTotal': 12,
+            'items': [{'itemName': 'TABLET', 'group': 'Wellroot', 'quantity': 1, 'rate': 3000, 'sp': 12, 'itemTotal': 3000, 'itemTotalSP': 12}],
+        })
+        req_unhold = self.factory.post(
+            '/api/unhold-sales/submit/?firm_id=SHREE',
+            data=json.dumps({
+                'inv_no': '151',
+                'unhold_date': '2026-12-16',
+                'customerActions': [
+                    {'forId': 'DS105', 'forName': 'Kamlesh', 'types': ['Bill Approved'], 'useSP': 7}
+                ],
+            }),
+            content_type='application/json',
+            HTTP_X_FIRM_ID='SHREE',
+        )
+        res = submit_unhold_sale(req_unhold)
+        self.assertEqual(res.status_code, 200)
+        sale = Sales.objects.get(invoice=151, firm_id='SHREE')
+        self.assertEqual(sale.adjusted_sp, Decimal('5.00'))
+        self.assertEqual(sale.tsp_status, 'Partial Adjusted')
+        row = BillwiseSPSettlement.objects.get(inv_no='151', status='Pending')
+        self.assertEqual(row.used_sp, Decimal('7.00'))
+        self.assertEqual(row.remarks, 'Unhold on 16-12-2026')
 

@@ -16,6 +16,7 @@ import FirmMaster from './components/FirmMaster';
 import EnquiryDashboard from './components/EnquiryDashboard';
 import AboutUs from './components/AboutUs';
 import AdjustSP from './components/AdjustSP';
+import UnholdSales from './components/UnholdSales';
 import Screensaver from './components/Screensaver';
 import SuperAdminDashboard from './components/SuperAdminDashboard';
 import { FirmProfileProvider } from './context/FirmProfileContext';
@@ -86,6 +87,7 @@ function App() {
             <Route path="/receipt-register" element={isStaff ? <ReceiptRegister /> : <Navigate to="/" />} />
             <Route path="/fund-flow" element={isStaff ? <FundFlow /> : <Navigate to="/" />} />
             <Route path="/adjust-sp" element={isStaff ? <AdjustSP /> : <Navigate to="/" />} />
+            <Route path="/unhold-sales" element={isStaff ? <UnholdSales /> : <Navigate to="/" />} />
 
             <Route path="/master-settings" element={isStaff ? <ItemMasterSettings /> : <Navigate to="/" />} />
             <Route path="/firm-master" element={isShashiUser ? <FirmMaster /> : <Navigate to="/" />} />
