@@ -297,6 +297,10 @@ def _build_and_render_invoice_pdf(invoice_no, request=None):
     elif tsp_status_val == 'Adjusted' or ((first_record.payment_mode or '').strip().lower() == 'adjust' and not is_hold_sp and not cleaned_sp_adjustments):
         is_adjusted_sp = True
 
+    remaining_payable_val = max(0, grand_total_val - advance_adjusted_val)
+    paid_now_val = cash_amt_val + upi_amt_val
+    excess_advance_val = max(0, paid_now_val - remaining_payable_val)
+
     invoice_data = {
         'invoice': str(first_record.invoice or invoice_no),
         'invoice_number': str(first_record.invoice or invoice_no),
@@ -325,6 +329,9 @@ def _build_and_render_invoice_pdf(invoice_no, request=None):
         'bill_settlement_amt': settlement_amt,
         'logo_base64': logo_base64,
         'advance_adjusted_amt': advance_adjusted_val,
+        'remaining_payable_amt': remaining_payable_val,
+        'paid_now_amt': paid_now_val,
+        'excess_advance_amt': excess_advance_val,
         'cash_amt': cash_amt_val,
         'credit_amt': credit_amt_val,
         'upi_amt': upi_amt_val,

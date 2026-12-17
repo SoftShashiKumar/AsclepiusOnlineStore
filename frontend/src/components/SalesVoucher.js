@@ -120,6 +120,7 @@ function SalesVoucher() {
   const [useAdvanceMoney, setUseAdvanceMoney] = useState(false);
   const [advanceAdjustedAmount, setAdvanceAdjustedAmount] = useState('');
   const [adjustRemainingMode, setAdjustRemainingMode] = useState('Cash');
+  const [remainingPaidAmount, setRemainingPaidAmount] = useState('');
 
   // --- SP CALCULATION & ACTION STATES ---
   const [spCalculationType, setSpCalculationType] = useState('Regular'); // 'Regular', 'Hold', 'Adjust'
@@ -189,6 +190,19 @@ function SalesVoucher() {
         ? adjustRemainingMode
         : 'Adjust'
       : paymentMode;
+
+  const effectivePaidNow =
+    effectiveRemainingMode === 'Credit' || effectiveRemainingMode === 'Adjust'
+      ? 0
+      : Math.max(0, Math.round((parseFloat(remainingPaidAmount) || 0) * 100) / 100);
+  const remainingDueDelta = Math.max(
+    0,
+    Math.round((remainingPayable - effectivePaidNow) * 100) / 100
+  );
+  const excessAdvanceDelta = Math.max(
+    0,
+    Math.round((effectivePaidNow - remainingPayable) * 100) / 100
+  );
 
   const maxAdvSPApplicable = Math.min(availableAdvSP, overallSPTotal || 0);
   const effectiveAdjustedSP =
@@ -881,35 +895,47 @@ function SalesVoucher() {
     setOverallSPTotal(spTotal);
   }, [itemsList]);
 
+  // --- SYNC DEFAULT PAID AMOUNT WHEN REMAINING PAYABLE OR MODE CHANGES ---
+  useEffect(() => {
+    if (effectiveRemainingMode === 'Credit' || effectiveRemainingMode === 'Adjust') {
+      setRemainingPaidAmount('0');
+    } else {
+      setRemainingPaidAmount(remainingPayable.toString());
+      if (effectiveRemainingMode === 'Cash & Credit') {
+        setCashAmount(remainingPayable > 0 ? remainingPayable.toString() : '');
+      }
+    }
+  }, [remainingPayable, effectiveRemainingMode]);
+
   // --- RECALCULATE REMAINING CASH / UPI / CREDIT SPLIT ---
   useEffect(() => {
-    const targetPayable = remainingPayable;
     if (effectiveRemainingMode === 'Cash & Credit') {
-      const cash = parseFloat(cashAmount) || 0;
-      setCreditAmount(Math.max(0, Math.round((targetPayable - cash) * 100) / 100));
+      setCreditAmount(remainingDueDelta);
+      setUpiAmount(0);
     } else if (effectiveRemainingMode === 'Cash & UPI') {
-      const cash = parseFloat(cashAmount) || 0;
-      setUpiAmount(Math.max(0, Math.round((targetPayable - cash) * 100) / 100));
+      const cash = Math.min(parseFloat(cashAmount) || 0, effectivePaidNow);
+      setUpiAmount(Math.max(0, Math.round((effectivePaidNow - cash) * 100) / 100));
+      setCreditAmount(remainingDueDelta);
     } else if (effectiveRemainingMode === 'Cash & UPI & Credit') {
       const cash = parseFloat(cashAmount) || 0;
       const upi = parseFloat(upiAmount) || 0;
-      setCreditAmount(Math.max(0, Math.round((targetPayable - cash - upi) * 100) / 100));
+      setCreditAmount(Math.max(0, Math.round((remainingPayable - cash - upi) * 100) / 100));
     } else if (effectiveRemainingMode === 'Adjust') {
       setCashAmount('');
       setCreditAmount(0);
       setUpiAmount(0);
     } else if (effectiveRemainingMode === 'Credit') {
-      setCreditAmount(targetPayable);
+      setCreditAmount(remainingPayable);
       setCashAmount('');
       setUpiAmount(0);
     } else if (effectiveRemainingMode === 'Cash') {
-      setCreditAmount(0);
+      setCreditAmount(remainingDueDelta);
       setUpiAmount(0);
     } else if (effectiveRemainingMode === 'UPI') {
-      setCreditAmount(0);
+      setCreditAmount(remainingDueDelta);
       setCashAmount('');
     }
-  }, [remainingPayable, effectiveRemainingMode, cashAmount, upiAmount]);
+  }, [remainingPayable, effectiveRemainingMode, effectivePaidNow, remainingDueDelta, cashAmount, upiAmount]);
 
   const handlePaymentModeChange = (newMode) => {
     setPaymentMode(newMode);
@@ -1001,11 +1027,13 @@ function SalesVoucher() {
       setCashAmount(val);
       const cash = parseFloat(val) || 0;
       if (effectiveRemainingMode === 'Cash & Credit') {
+          setRemainingPaidAmount(val);
           setCreditAmount(Math.max(0, Math.round((remainingPayable - cash) * 100) / 100));
       } else if (effectiveRemainingMode === 'Cash & UPI') {
-          setUpiAmount(Math.max(0, Math.round((remainingPayable - cash) * 100) / 100));
+          setUpiAmount(Math.max(0, Math.round((effectivePaidNow - cash) * 100) / 100));
       } else if (effectiveRemainingMode === 'Cash & UPI & Credit') {
           const upi = parseFloat(upiAmount) || 0;
+          setRemainingPaidAmount((cash + upi).toString());
           setCreditAmount(Math.max(0, Math.round((remainingPayable - cash - upi) * 100) / 100));
       }
   };
@@ -1016,6 +1044,7 @@ function SalesVoucher() {
       const upi = parseFloat(val) || 0;
       if (effectiveRemainingMode === 'Cash & UPI & Credit') {
           const cash = parseFloat(cashAmount) || 0;
+          setRemainingPaidAmount((cash + upi).toString());
           setCreditAmount(Math.max(0, Math.round((remainingPayable - cash - upi) * 100) / 100));
       }
   };
@@ -1347,6 +1376,7 @@ function SalesVoucher() {
     setUseAdvanceMoney(false);
     setAdvanceAdjustedAmount('');
     setAdjustRemainingMode('Cash');
+    setRemainingPaidAmount('');
     setCashAmount('');
     setCreditAmount(0);
     setUpiAmount(0);
@@ -1471,40 +1501,38 @@ function SalesVoucher() {
         return;
     }
 
-    if ((effectiveRemainingMode === 'Cash & Credit' || effectiveRemainingMode === 'Cash & UPI & Credit') && (parseFloat(cashAmount) || 0) + (parseFloat(upiAmount) || 0) > remainingPayable + 0.01) {
-        alert("Paid amount (Cash + UPI) cannot be greater than Remaining Payable!");
-        return;
-    }
-
     const cashVal = parseFloat(cashAmount) || 0;
     const upiVal = parseFloat(upiAmount) || 0;
-    const creditVal = parseFloat(creditAmount) || 0;
 
     let finalCash = 0;
     let finalUpi = 0;
     let finalCredit = 0;
     const finalAdvanceAdjusted = effectiveAdvanceAdjusted;
     const remPay = remainingPayable;
+    const paidNow = effectivePaidNow;
 
-    if (remPay <= 0 && finalAdvanceAdjusted > 0) {
+    if (remPay <= 0 && paidNow <= 0 && finalAdvanceAdjusted > 0) {
       finalCash = 0;
       finalUpi = 0;
       finalCredit = 0;
     } else if (effectiveRemainingMode === 'Cash') {
-      finalCash = remPay;
+      finalCash = paidNow;
+      finalCredit = Math.max(0, Math.round((remPay - paidNow) * 100) / 100);
     } else if (effectiveRemainingMode === 'UPI') {
-      finalUpi = remPay;
+      finalUpi = paidNow;
+      finalCredit = Math.max(0, Math.round((remPay - paidNow) * 100) / 100);
     } else if (effectiveRemainingMode === 'Credit') {
       finalCredit = remPay;
     } else if (effectiveRemainingMode === 'Cash & Credit') {
-      finalCash = Math.min(cashVal, remPay);
+      finalCash = cashVal;
       finalCredit = Math.max(0, Math.round((remPay - finalCash) * 100) / 100);
     } else if (effectiveRemainingMode === 'Cash & UPI') {
-      finalCash = Math.min(cashVal, remPay);
-      finalUpi = Math.max(0, Math.round((remPay - finalCash) * 100) / 100);
+      finalCash = Math.min(cashVal, paidNow);
+      finalUpi = Math.max(0, Math.round((paidNow - finalCash) * 100) / 100);
+      finalCredit = Math.max(0, Math.round((remPay - paidNow) * 100) / 100);
     } else if (effectiveRemainingMode === 'Cash & UPI & Credit') {
-      finalCash = Math.min(cashVal, remPay);
-      finalUpi = Math.min(upiVal, Math.max(0, Math.round((remPay - finalCash) * 100) / 100));
+      finalCash = cashVal;
+      finalUpi = upiVal;
       finalCredit = Math.max(0, Math.round((remPay - finalCash - finalUpi) * 100) / 100);
     } else if (effectiveRemainingMode === 'Adjust') {
       finalCash = 0;
@@ -1515,7 +1543,7 @@ function SalesVoucher() {
     const finalSettlement = Math.round((finalAdvanceAdjusted + finalCash + finalUpi) * 100) / 100;
     let finalPaymentModeStr = paymentMode;
     if (finalAdvanceAdjusted > 0) {
-      finalPaymentModeStr = remPay <= 0 ? 'Adjust' : `Adjust & ${effectiveRemainingMode}`;
+      finalPaymentModeStr = (remPay <= 0 && paidNow <= 0) ? 'Adjust' : `Adjust & ${effectiveRemainingMode}`;
     } else if (paymentMode === 'Adjust' && remPay > 0) {
       finalPaymentModeStr = effectiveRemainingMode;
     }
@@ -1560,6 +1588,7 @@ function SalesVoucher() {
       overallSPTotal: overallSPTotal,
       billSettlementAmt: finalSettlement,
       advanceAdjustedAmount: finalAdvanceAdjusted,
+      remainingPaidAmount: paidNow,
       creditAmount: finalCredit,
       cashAmount: finalCash,
       upiAmount: finalUpi,
@@ -2076,6 +2105,43 @@ function SalesVoucher() {
                     <span style={{ fontSize: '12px', color: remainingPayable > 0 ? '#f39c12' : '#2ecc71', fontWeight: 'bold' }}>
                       Remaining Payable: ₹{remainingPayable.toLocaleString('en-IN')}
                     </span>
+                    {remainingPayable > 0 && effectiveRemainingMode !== 'Credit' && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                        <span style={{ fontSize: '11.5px', color: '#00f5d4', fontWeight: 'bold' }}>Paid ₹:</span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={remainingPaidAmount}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === '') {
+                              setRemainingPaidAmount('');
+                              return;
+                            }
+                            const num = Math.max(0, parseFloat(val) || 0);
+                            setRemainingPaidAmount(val);
+                            if (effectiveRemainingMode === 'Cash & Credit') {
+                              setCashAmount(num.toString());
+                            }
+                          }}
+                          className="uniform-input"
+                          style={{ width: '90px', height: '26px', fontSize: '12px', padding: '2px 6px', borderColor: '#00f5d4' }}
+                        />
+                        {remainingDueDelta > 0 ? (
+                          <span style={{ fontSize: '12px', color: '#ff5252', fontWeight: 'bold' }}>
+                            (Due: ₹{remainingDueDelta.toLocaleString('en-IN')})
+                          </span>
+                        ) : excessAdvanceDelta > 0 ? (
+                          <span style={{ fontSize: '12px', color: '#2ecc71', fontWeight: 'bold' }}>
+                            (New Adv: ₹{excessAdvanceDelta.toLocaleString('en-IN')})
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: '12px', color: '#2ecc71', fontWeight: 'bold' }}>
+                            (Balance: ₹0)
+                          </span>
+                        )}
+                      </div>
+                    )}
                     {paymentMode === 'Adjust' && remainingPayable > 0 && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                         <span style={{ fontSize: '11.5px', color: '#bfa15f', fontWeight: 'bold' }}>Remaining Mode:</span>
@@ -2456,6 +2522,16 @@ function SalesVoucher() {
               <span style={{ color: remainingPayable > 0 ? '#f39c12' : '#2ecc71', fontWeight: 'bold' }}>
                 | Remaining Payable ({effectiveRemainingMode}): ₹{remainingPayable.toLocaleString('en-IN')}
               </span>
+              {remainingPayable > 0 && (
+                <span style={{ color: remainingDueDelta > 0 ? '#ff5252' : '#2ecc71', fontWeight: 'bold' }}>
+                  | Paid: ₹{effectivePaidNow.toLocaleString('en-IN')}
+                  {remainingDueDelta > 0
+                    ? ` (Due: ₹${remainingDueDelta.toLocaleString('en-IN')})`
+                    : excessAdvanceDelta > 0
+                    ? ` (New Advance: ₹${excessAdvanceDelta.toLocaleString('en-IN')})`
+                    : ' (Balance: ₹0)'}
+                </span>
+              )}
             </div>
           )}
           {effectiveRemainingMode === 'Cash & Credit' && (

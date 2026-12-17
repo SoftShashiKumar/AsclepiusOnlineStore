@@ -130,6 +130,7 @@ def save_invoice_mysql(request):
             raw_credit = safe_float(data.get('creditAmount', 0))
             raw_adv_money = safe_float(data.get('advanceAdjustedAmount', 0))
             has_explicit_adv_money = ('advanceAdjustedAmount' in data and data.get('advanceAdjustedAmount') is not None)
+            has_explicit_paid = ('remainingPaidAmount' in data and data.get('remainingPaidAmount') is not None)
 
             sp_calc_type = (data.get('spCalculationType') or 'Regular').strip()
             sp_remainder_mode = (data.get('spRemainderMode') or 'Regular').strip()
@@ -200,39 +201,39 @@ def save_invoice_mysql(request):
 
             remaining_payable = round(max(0.0, overall_total - advance_adjusted_val), 2)
 
-            # Compute Cash / UPI / Credit over remaining_payable
+            # Compute Cash / UPI / Credit over remaining_payable (supports partial < remaining AND excess > remaining)
             norm_mode = payment_mode.lower()
-            if payment_mode == 'Adjust' and remaining_payable <= 0:
+            if payment_mode == 'Adjust' and remaining_payable <= 0 and not has_explicit_paid:
                 cash_val = 0.0
                 upi_val = 0.0
                 credit_val = 0.0
             elif norm_mode in ['cash', 'adjust & cash', 'advance & cash']:
-                cash_val = remaining_payable
+                cash_val = raw_cash if has_explicit_paid else remaining_payable
                 upi_val = 0.0
-                credit_val = 0.0
+                credit_val = round(max(0.0, remaining_payable - cash_val), 2)
             elif norm_mode in ['upi', 'adjust & upi', 'advance & upi']:
                 cash_val = 0.0
-                upi_val = remaining_payable
-                credit_val = 0.0
-            elif norm_mode in ['credit', 'adjust & credit', 'advance & credit'] or (payment_mode == 'Adjust' and remaining_payable > 0):
+                upi_val = raw_upi if has_explicit_paid else remaining_payable
+                credit_val = round(max(0.0, remaining_payable - upi_val), 2)
+            elif norm_mode in ['credit', 'adjust & credit', 'advance & credit'] or (payment_mode == 'Adjust' and remaining_payable > 0 and not has_explicit_paid):
                 cash_val = 0.0
                 upi_val = 0.0
                 credit_val = remaining_payable
             elif norm_mode in ['cash & credit', 'adjust & cash & credit']:
-                cash_val = min(raw_cash, remaining_payable)
+                cash_val = raw_cash
                 credit_val = round(max(0.0, remaining_payable - cash_val), 2)
                 upi_val = 0.0
             elif norm_mode in ['cash & upi', 'adjust & cash & upi']:
-                cash_val = min(raw_cash, remaining_payable)
-                upi_val = round(max(0.0, remaining_payable - cash_val), 2)
-                credit_val = 0.0
+                cash_val = raw_cash
+                upi_val = raw_upi if has_explicit_paid else round(max(0.0, remaining_payable - cash_val), 2)
+                credit_val = round(max(0.0, remaining_payable - cash_val - upi_val), 2)
             elif norm_mode in ['upi & credit', 'adjust & upi & credit']:
                 cash_val = 0.0
-                upi_val = min(raw_upi, remaining_payable)
+                upi_val = raw_upi
                 credit_val = round(max(0.0, remaining_payable - upi_val), 2)
             elif norm_mode in ['cash & upi & credit', 'adjust & cash & upi & credit']:
-                cash_val = min(raw_cash, remaining_payable)
-                upi_val = min(raw_upi, round(max(0.0, remaining_payable - cash_val), 2))
+                cash_val = raw_cash
+                upi_val = raw_upi
                 credit_val = round(max(0.0, remaining_payable - cash_val - upi_val), 2)
             else:
                 cash_val = raw_cash
@@ -242,7 +243,7 @@ def save_invoice_mysql(request):
             # Normalize payment_mode string stored on Sales for clarity
             stored_payment_mode = payment_mode
             if advance_adjusted_val > 0:
-                if remaining_payable <= 0:
+                if remaining_payable <= 0 and (cash_val + upi_val) <= 0:
                     stored_payment_mode = 'Adjust'
                 elif 'adjust' not in norm_mode and 'advance' not in norm_mode:
                     stored_payment_mode = f"Adjust & {payment_mode}"
@@ -544,6 +545,9 @@ def save_invoice_mysql(request):
                 'bill_settlement_amt': settlement_amt_val,
                 'logo_base64': logo_base64,
                 'advance_adjusted_amt': safe_int_round(advance_adjusted_val),
+                'remaining_payable_amt': safe_int_round(remaining_payable),
+                'paid_now_amt': safe_int_round(cash_val + upi_val),
+                'excess_advance_amt': safe_int_round(max(0.0, (cash_val + upi_val) - remaining_payable)),
                 'cash_amt': safe_int_round(cash_val),
                 'credit_amt': safe_int_round(credit_val),
                 'upi_amt': safe_int_round(upi_val),

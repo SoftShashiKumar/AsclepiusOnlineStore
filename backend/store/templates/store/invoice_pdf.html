@@ -315,16 +315,32 @@
                             <strong>Amount :</strong> {{ amount_in_words }}
                         </td>
                     </tr>
-                    {% if advance_adjusted_amt > 0 %}
+                    {% if advance_adjusted_amt > 0 or excess_advance_amt > 0 %}
                     <tr>
                         <td colspan="2" style="border: 1px solid #000000; padding: 5px 8px; font-size: 10px;">
                             <strong>Payment Breakdown:</strong>
-                            ₹{{ advance_adjusted_amt }} (Advance Adjusted)
-                            {% if cash_amt > 0 %} + ₹{{ cash_amt }} (Cash){% endif %}
-                            {% if upi_amt > 0 %} + ₹{{ upi_amt }} (UPI){% endif %}
-                            {% if credit_amt > 0 %} + ₹{{ credit_amt }} (Credit){% endif %}
+                            {% if advance_adjusted_amt > 0 %}₹{{ advance_adjusted_amt }} (Advance Adjusted){% endif %}
+                            {% if cash_amt > 0 %}{% if advance_adjusted_amt > 0 %} + {% endif %}₹{{ cash_amt }} (Cash){% endif %}
+                            {% if upi_amt > 0 %}{% if advance_adjusted_amt > 0 or cash_amt > 0 %} + {% endif %}₹{{ upi_amt }} (UPI){% endif %}
+                            {% if credit_amt > 0 %}{% if advance_adjusted_amt > 0 or cash_amt > 0 or upi_amt > 0 %} + {% endif %}₹{{ credit_amt }} (Credit / Due){% endif %}
                         </td>
                     </tr>
+                    {% if remaining_payable_amt > 0 or excess_advance_amt > 0 %}
+                    <tr>
+                        <td colspan="2" style="border: 1px solid #000000; padding: 5px 8px; font-size: 10px; background-color: #fafafa;">
+                            <strong>Remaining Payable:</strong> ₹{{ remaining_payable_amt }}
+                            &nbsp;|&nbsp; <strong>Paid:</strong> ₹{{ paid_now_amt }}
+                            &nbsp;|&nbsp;
+                            {% if credit_amt > 0 %}
+                                <strong style="color: #b71c1c;">Balance Due: ₹{{ credit_amt }}</strong>
+                            {% elif excess_advance_amt > 0 %}
+                                <strong style="color: #1b5e20;">New Advance: ₹{{ excess_advance_amt }}</strong>
+                            {% else %}
+                                <strong style="color: #1b5e20;">Balance: ₹0 (Clear)</strong>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endif %}
                     {% elif payment_mode == "Cash & Credit" %}
                     <tr>
                         <td colspan="2" style="border: 1px solid #000000; padding: 5px 8px; font-size: 10px;">

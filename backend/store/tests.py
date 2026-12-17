@@ -774,3 +774,103 @@ class LiveSPBalanceSelfHealTests(TestCase):
         sunita_row = next(c for c in res_list.data['customers'] if c['id'] == self.sunita.id)
         self.assertEqual(sunita_row['advanced_sp'], 50.0)
 
+
+class RemainingPaidShortAndExcessTests(TestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        FirmProfile.objects.create(firm_id='SHREE', subdomain='shree', firm_name='Shree Wellness Center')
+        self.customer = Customers.objects.create(
+            cname='Sunita',
+            mobile1='8956895689',
+            referance='s23456',
+            credit=-3132,
+            advanced_sp=Decimal('0.00'),
+            firm_id='SHREE',
+        )
+        ReceiptVoucher.objects.create(
+            r_id=16,
+            customer_id=self.customer.id,
+            customer_name='Sunita',
+            paid_in='Cash',
+            amount=Decimal('3132.00'),
+            paid_against='Advanced',
+            buy_sp=Decimal('0.00'),
+            firm_id='SHREE',
+        )
+
+    def _post_sale_and_capture_ctx(self, payload):
+        captured = {}
+
+        def _fake_pdf(template_src, context_dict, firm=None):
+            captured.update(context_dict)
+            return b'%PDF-1.4\n'
+
+        req = self.factory.post(
+            '/api/save-invoice/?firm_id=SHREE',
+            data=json.dumps(payload),
+            content_type='application/json',
+            HTTP_X_FIRM_ID='SHREE',
+        )
+        with patch('store.views.sales_views_new.render_weasyprint_pdf', side_effect=_fake_pdf):
+            res = save_invoice_mysql(req)
+        return res, captured
+
+    def _base_payload(self, inv_no, paid_amt):
+        return {
+            'invoiceNumber': inv_no,
+            'billDate': '2026-12-17',
+            'firm_id': 'SHREE',
+            'selectedCustomerId': self.customer.id,
+            'asclepiusId': 's23456',
+            'customerName': 'Sunita',
+            'mobile': '8956895689',
+            'paymentMode': 'Adjust & Cash',
+            'advanceAdjustedAmount': 3132,
+            'remainingPaidAmount': paid_amt,
+            'cashAmount': paid_amt,
+            'spCalculationType': 'Regular',
+            'overallBillTotal': 3656,
+            'overallSPTotal': 8,
+            'customerActions': [{'forId': 's23456', 'forName': 'Sunita', 'types': ['Repurchase'], 'repurchaseSubType': 'SGO', 'useSP': 8}],
+            'items': [{'itemName': 'PROD', 'group': 'Wellroot', 'quantity': 1, 'rate': 3656, 'sp': 8, 'itemTotal': 3656, 'itemTotalSP': 8}],
+        }
+
+    def test_524_remaining_500_paid_leaves_24_due(self):
+        res, ctx = self._post_sale_and_capture_ctx(self._base_payload(116, 500))
+        self.assertEqual(res.status_code, 200)
+        sale = Sales.objects.get(invoice=116, firm_id='SHREE')
+        self.assertEqual(sale.advance_adjusted, Decimal('3132.00'))
+        self.assertEqual(sale.cash, Decimal('500.00'))
+        self.assertEqual(sale.credit, Decimal('24.00'))
+        self.assertEqual(compute_customer_balance(self.customer, 'SHREE'), 24.0)
+        self.assertEqual(ctx['remaining_payable_amt'], 524)
+        self.assertEqual(ctx['paid_now_amt'], 500)
+        self.assertEqual(ctx['credit_amt'], 24)
+        self.assertEqual(ctx['excess_advance_amt'], 0)
+
+    def test_524_remaining_600_paid_creates_76_advance(self):
+        res, ctx = self._post_sale_and_capture_ctx(self._base_payload(117, 600))
+        self.assertEqual(res.status_code, 200)
+        sale = Sales.objects.get(invoice=117, firm_id='SHREE')
+        self.assertEqual(sale.advance_adjusted, Decimal('3132.00'))
+        self.assertEqual(sale.cash, Decimal('600.00'))
+        self.assertEqual(sale.credit, Decimal('0.00'))
+        self.assertEqual(compute_customer_balance(self.customer, 'SHREE'), -76.0)
+        self.assertEqual(ctx['remaining_payable_amt'], 524)
+        self.assertEqual(ctx['paid_now_amt'], 600)
+        self.assertEqual(ctx['credit_amt'], 0)
+        self.assertEqual(ctx['excess_advance_amt'], 76)
+
+    def test_524_remaining_524_paid_clears_balance_to_0(self):
+        res, ctx = self._post_sale_and_capture_ctx(self._base_payload(118, 524))
+        self.assertEqual(res.status_code, 200)
+        sale = Sales.objects.get(invoice=118, firm_id='SHREE')
+        self.assertEqual(sale.advance_adjusted, Decimal('3132.00'))
+        self.assertEqual(sale.cash, Decimal('524.00'))
+        self.assertEqual(sale.credit, Decimal('0.00'))
+        self.assertEqual(compute_customer_balance(self.customer, 'SHREE'), 0.0)
+        self.assertEqual(ctx['remaining_payable_amt'], 524)
+        self.assertEqual(ctx['paid_now_amt'], 524)
+        self.assertEqual(ctx['credit_amt'], 0)
+        self.assertEqual(ctx['excess_advance_amt'], 0)
+
